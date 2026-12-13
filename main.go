@@ -41,6 +41,7 @@ var pprofFd *os.File
 var opts = struct {
 	Internal      string `getopt:"--internal       internal only flag"`
 	InternalDebug string `getopt:"--internal_debug internal only flag"`
+	InternalEnv   bool   `getopt:"--internal_env   internal only flag"`
 	Escape        string `getopt:"--escape -e=CHAR escape character"`
 	ID            string `getopt:"--id=ID          originating ID (TERM_SESSION_ID)"`
 	New           string `getopt:"--new=NAME       create new session named NAME"`
@@ -140,6 +141,15 @@ func main() {
 	if opts.Internal != "" {
 		if !ValidSessionName(strings.TrimPrefix(opts.Internal, "/")) {
 			exitf("invalid session name %q", opts.Internal)
+		}
+
+		// Started through ssh (sshSpawn): take on the client's
+		// directory and environment before anything uses them.
+		if opts.InternalEnv {
+			if err := readSpawnEnv(); err != nil {
+				exitf("reading environment: %v", err)
+			}
+			sshHold = true
 		}
 
 		session := MakeSession(opts.Internal, opts.ID)

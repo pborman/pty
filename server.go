@@ -285,6 +285,20 @@ func (s *Session) Spawn(debugFile string, foreground bool) {
 		args = append(args, "--internal_debug", s.Name+debugSuffix)
 	}
 
+	if useSSHSpawn() {
+		err := sshSpawn(args, s.path)
+		if err == nil {
+			fmt.Printf("Started session %s (via ssh localhost)\n", s.Name)
+			s.started = true
+			return
+		}
+		// stderr already goes to the client's log (log.TakeStderr),
+		// so tell the user on stdout, as "Started session" does.
+		log.Warnf("starting session through ssh localhost: %v", err)
+		fmt.Printf("pty: starting session through ssh localhost: %v\n", err)
+		fmt.Printf("pty: starting it directly; on macOS it may have no local network access\n")
+	}
+
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 
@@ -314,6 +328,9 @@ func (s *Session) run(debugFile string) {
 		if err := cmd.Start(); err != nil {
 			log.Errorf("rexec failed: %v", err)
 			s.Exitf("rexec failed: %v\n", err)
+		}
+		if sshHold {
+			holdForServer(cmd)
 		}
 		return
 	}
