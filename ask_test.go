@@ -17,6 +17,7 @@ package main
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,21 +27,68 @@ import (
 
 const daReply = "\033[?62;22c"
 
-func TestIsAskCommand(t *testing.T) {
+func TestHasOption(t *testing.T) {
 	for _, tt := range []struct {
 		args []string
-		want bool
+		rest []string // nil if --ask is not there
 	}{
-		{nil, false},
-		{[]string{"ask"}, false}, // the session named ask
-		{[]string{"ask", "server"}, true},
-		{[]string{"ask", "server", "ayt"}, true},
-		{[]string{"ask", "-q", "server", "ayt"}, true},
-		{[]string{"build", "ask"}, false},
-		{[]string{"-c", "ask"}, false},
+		{nil, nil},
+		{[]string{"ask"}, nil}, // the session named ask
+		{[]string{"ask", "server", "ayt"}, nil},
+		{[]string{"--ask"}, []string{}},
+		{[]string{"--ask", "server", "ayt"}, []string{"server", "ayt"}},
+		{[]string{"-q", "--ask", "server", "ayt"}, []string{"-q", "server", "ayt"}},
+		{[]string{"--ask", "-q", "-t", "1s", "server", "ayt"}, []string{"-q", "-t", "1s", "server", "ayt"}},
+		{[]string{"server", "ayt", "--ask"}, []string{"server", "ayt"}},
+		{[]string{"--ask", "server", "ayt", "--ask"}, []string{"server", "ayt", "--ask"}},
+		{[]string{"--", "--ask"}, nil},
+		{[]string{"--asking"}, nil},
+		{[]string{"--version"}, nil},
 	} {
-		if got := isAskCommand(tt.args); got != tt.want {
-			t.Errorf("isAskCommand(%q) = %v, want %v", tt.args, got, tt.want)
+		rest, ok := hasOption(tt.args, "--ask")
+		if ok != (tt.rest != nil) {
+			t.Errorf("hasOption(%q) = %v", tt.args, ok)
+			continue
+		}
+		want := tt.rest
+		if !ok {
+			want = tt.args
+		}
+		if len(rest) != len(want) || len(rest) > 0 && !reflect.DeepEqual(rest, want) {
+			t.Errorf("hasOption(%q) left %q, want %q", tt.args, rest, want)
+		}
+	}
+}
+
+// TestAskHelp checks that the help for --ask lists every option, with the
+// default timeout, and says what the exit statuses mean.
+func TestAskHelp(t *testing.T) {
+	var b strings.Builder
+	askHelp(&b)
+	got := b.String()
+	if want := "Usage: pty --ask [-q] [--help] [-t DURATION] SUBJECT NAME [ARG]\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("the help starts %q, want %q", strings.SplitN(got, "\n", 2)[0], want)
+	}
+	for _, want := range []string{"-q, --quiet", "-t, --timeout=DURATION", "--help", "[2s]", "Exit status:", "  4  it could not ask"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the help does not have %q:\n%s", want, got)
+		}
+	}
+
+	// The options are parsed as the help says.
+	opts, parse, _ := newAskOptions()
+	rest, err := parse([]string{"-q", "-t", "250ms", "server", "ayt", "-q"})
+	if err != nil || !opts.Quiet || opts.Timeout != 250*time.Millisecond || !reflect.DeepEqual(rest, []string{"server", "ayt", "-q"}) {
+		t.Errorf("parse gave %+v, %q, %v", opts, rest, err)
+	}
+	opts, parse, _ = newAskOptions()
+	if rest, err := parse([]string{"server", "ayt"}); err != nil || opts.Quiet || opts.Timeout != 2*time.Second || len(rest) != 2 {
+		t.Errorf("parse with no options gave %+v, %q, %v", opts, rest, err)
+	}
+	for _, bad := range [][]string{{"-z", "server", "ayt"}, {"-t", "soon", "server", "ayt"}, {"-t"}} {
+		_, parse, _ := newAskOptions()
+		if _, err := parse(bad); err == nil {
+			t.Errorf("parse(%q): no error", bad)
 		}
 	}
 }

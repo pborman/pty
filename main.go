@@ -58,6 +58,11 @@ var opts = struct {
 	Grok          bool   `getopt:"--grok           grok input mapping (DEL -> \\b)"`
 	Hexdump       string `getopt:"--hexdump=FILE   hexdump terminal I/O to FILE"`
 	Verbose       bool   `getopt:"--verbose -v     turn on verbose debug"`
+
+	// These two are acted on before the options are parsed (see main)
+	// and are here to be listed in the usage message.
+	Ask     bool `getopt:"--ask            ask pty a question: --ask [-q] [-t DURATION] SUBJECT NAME [ARG]"`
+	Version bool `getopt:"--version        print which build of pty this is"`
 }{
 	Escape: "^P",
 }
@@ -73,10 +78,14 @@ func countBools(vs ...bool) int {
 }
 
 func main() {
-	// The ask command needs none of what follows, and unlike the rest
-	// of pty it is run in a session's shell (see ask.go).
-	if isAskCommand(os.Args[1:]) {
-		os.Exit(askMain(os.Args[1:]))
+	// These need none of what follows, and unlike the rest of pty they
+	// are run in a session's shell (see hasOption).
+	if _, ok := hasOption(os.Args[1:], "--version"); ok {
+		fmt.Print(buildVersion())
+		return
+	}
+	if args, ok := hasOption(os.Args[1:], "--ask"); ok {
+		os.Exit(askMain(args))
 	}
 	log.Init("pty")
 	dir := filepath.Join(user.HomeDir, rcdir)

@@ -29,9 +29,9 @@ import (
 	"golang.org/x/crypto/ssh/terminal"
 )
 
-// The ask command,
+// The --ask option,
 //
-//	pty ask [-q] [-t DURATION] SUBJECT NAME [ARG]
+//	pty --ask [-q] [-t DURATION] SUBJECT NAME [ARG]
 //
 // makes a request of pty (see request.go) for programs, shell scripts above
 // all, that would rather not handle the terminal themselves.  It writes the
@@ -56,8 +56,6 @@ const (
 )
 
 const (
-	askUsage = "usage: pty ask [-q] [-t DURATION] SUBJECT NAME [ARG]"
-
 	// askReplyLimit is the longest reply read.
 	askReplyLimit = maxMessage
 
@@ -73,33 +71,102 @@ type askAnswer struct {
 	err     error  // why, if result is askFailed
 }
 
-// isAskCommand reports whether args, the arguments of the pty command, are
-// an ask command.  "pty ask" alone is not: it attaches to the session named
-// ask, as it always has.
-func isAskCommand(args []string) bool {
-	return len(args) > 1 && args[0] == "ask"
+// hasOption reports whether option, such as "--ask", is among args, the
+// arguments of the pty command, and returns args without it.  Only the
+// arguments before a "--" are looked at.
+//
+// It is for the options that main acts on before anything else, because
+// they need none of what the rest of pty does first and must work in a
+// session's shell, where the rest of pty refuses to run.
+func hasOption(args []string, option string) ([]string, bool) {
+	for i, a := range args {
+		switch a {
+		case "--":
+			return args, false
+		case option:
+			return append(append([]string{}, args[:i]...), args[i+1:]...), true
+		}
+	}
+	return args, false
 }
 
-// askMain runs the ask command with args, which begins with "ask".  It
-// returns the exit status.
-func askMain(args []string) int {
-	opts := &struct {
-		Quiet   bool          `getopt:"--quiet -q            print no messages"`
-		Timeout time.Duration `getopt:"--timeout -t=DURATION how long to wait for an answer"`
-	}{
-		Timeout: 2 * time.Second,
+// askOptions are the options that follow --ask.
+type askOptions struct {
+	Quiet   bool          `getopt:"--quiet -q            print no message for exit statuses 1, 2 and 3"`
+	Timeout time.Duration `getopt:"--timeout -t=DURATION how long to wait for an answer"`
+	Help    bool          `getopt:"--help                print this help"`
+}
+
+// askHelpText follows the usage in the help for --ask.
+const askHelpText = `
+Ask the nearest pty a question through the terminal, and print the answer.
+SUBJECT and NAME say which question; some questions take an ARG.
+
+Exit status:
+  0  pty answered, with the status ok
+  1  pty answered with some other status
+  2  there is no pty: the terminal answered instead
+  3  nothing answered in time
+  4  it could not ask: no terminal, or bad arguments
+
+To tell whether you are under pty:
+  if pty --ask -q server ayt; then ...
+`
+
+// newAskOptions returns the options for --ask with their defaults, a
+// function that sets them from the arguments that follow --ask and returns
+// the arguments left, and a function that writes the usage line and the list
+// of options.
+func newAskOptions() (opts *askOptions, parse func([]string) ([]string, error), usage func(io.Writer)) {
+	i, set := options.RegisterNew("pty --ask", &askOptions{Timeout: 2 * time.Second})
+	set.SetProgram("pty --ask")
+	set.SetParameters("SUBJECT NAME [ARG]")
+	parse = func(args []string) ([]string, error) {
+		// Getopt takes the first argument to be the program's name.
+		if err := set.Getopt(append([]string{"pty --ask"}, args...), nil); err != nil {
+			return nil, err
+		}
+		return set.Args(), nil
 	}
+	return i.(*askOptions), parse, set.PrintUsage
+}
+
+// askHelp writes the help for --ask to w.
+func askHelp(w io.Writer) {
+	_, _, usage := newAskOptions()
+	usage(w)
+	io.WriteString(w, askHelpText)
+}
+
+// askMain makes the request that args, the arguments of the pty command
+// without the --ask, describe.  It returns the exit status.
+func askMain(args []string) int {
+	// Wherever it is: "pty --help --ask" and "pty --ask --help" both
+	// mean the help for --ask.
+	if _, ok := hasOption(args, "--help"); ok {
+		askHelp(os.Stdout)
+		return askOK
+	}
+	opts, parse, usage := newAskOptions()
 	fail := func(format string, v ...interface{}) int {
-		fmt.Fprintf(os.Stderr, "pty ask: "+format+"\n", v...)
+		fmt.Fprintf(os.Stderr, "pty --ask: "+format+"\n", v...)
 		return askFailed
 	}
-	args, err := options.SubRegisterAndParse(opts, args)
+	// misuse prints the usage line and where the rest of the help is.
+	misuse := func() int {
+		var b strings.Builder
+		usage(&b)
+		line, _, _ := strings.Cut(b.String(), "\n")
+		fmt.Fprintf(os.Stderr, "%s\nTry \"pty --ask --help\".\n", line)
+		return askFailed
+	}
+	args, err := parse(args)
 	if err != nil {
-		return fail("%v\n%s", err, askUsage)
+		fail("%v", err)
+		return misuse()
 	}
 	if len(args) < 2 || len(args) > 3 {
-		fmt.Fprintln(os.Stderr, askUsage)
-		return askFailed
+		return misuse()
 	}
 	subject, name, arg := args[0], args[1], strings.Join(args[2:], "")
 	switch {
@@ -135,11 +202,11 @@ func askMain(args []string) int {
 	if !opts.Quiet {
 		switch a.result {
 		case askRefused:
-			fmt.Fprintf(os.Stderr, "pty ask: %s;%s: %s\n", subject, name, a.status)
+			fmt.Fprintf(os.Stderr, "pty --ask: %s;%s: %s\n", subject, name, a.status)
 		case askNoPty:
-			fmt.Fprintf(os.Stderr, "pty ask: there is no pty; the terminal answered\n")
+			fmt.Fprintf(os.Stderr, "pty --ask: there is no pty; the terminal answered\n")
 		case askNoAnswer:
-			fmt.Fprintf(os.Stderr, "pty ask: no answer in %v\n", opts.Timeout)
+			fmt.Fprintf(os.Stderr, "pty --ask: no answer in %v\n", opts.Timeout)
 		}
 	}
 	return a.result

@@ -248,11 +248,12 @@ for a program that is not reading its input.
 Questions can be turned off, one at a time or all together, with `requests`
 in `config.yaml` (see Configuration).
 
-### pty ask
+### pty --ask
 
-`pty ask` does all of the above for you, which is what a shell script wants:
+`pty --ask` does all of the above for you, which is what a shell script
+wants:
 
-    pty ask [-q] [-t DURATION] SUBJECT NAME [ARG]
+    pty --ask [-q] [-t DURATION] SUBJECT NAME [ARG]
 
 It asks through its terminal (`/dev/tty`), so its output can go to a pipe or
 a `$(...)`, and it works wherever a program's question would: in a session,
@@ -268,14 +269,15 @@ exit status says what happened:
 
 So this tells a script whether it is running under pty:
 
-    if pty ask -q server ayt; then ...
+    if pty --ask -q server ayt; then ...
 
 `-q` leaves out the messages for statuses 1, 2 and 3.  `-t` sets how long to
 wait for an answer, 2 seconds unless you say otherwise; that only matters for
 a terminal that answers nothing, since pty and most terminals answer at once.
 Anything you typed while it was waiting is lost.
 
-`pty ask` with nothing after it is still the session named `ask`.
+Unlike the rest of pty, `--ask` is meant to be run in a session's shell.
+`pty --ask --help` prints a summary of all this.
 
 ## ssh-agent and other sockets
 
@@ -429,6 +431,11 @@ line when it connects; it is harmless.
 
 ## When something goes wrong
 
+* `--version` says which build of pty you are running: the commit it was
+  built from, whether the source had changes that were not committed, the
+  date of the binary's file, and the protocol version.  It describes the
+  `pty` you ran, not the server of a session, which may be weeks older.
+  It works in a session's shell too.
 * `-v` turns on verbose logging.
 * `--debug` keeps the server in the foreground instead of putting it in the
   background, and `--debug_server` turns on the server's own debug output.
