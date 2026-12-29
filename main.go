@@ -73,6 +73,11 @@ func countBools(vs ...bool) int {
 }
 
 func main() {
+	// The ask command needs none of what follows, and unlike the rest
+	// of pty it is run in a session's shell (see ask.go).
+	if isAskCommand(os.Args[1:]) {
+		os.Exit(askMain(os.Args[1:]))
+	}
 	log.Init("pty")
 	dir := filepath.Join(user.HomeDir, rcdir)
 	os.Mkdir(dir, 0700)

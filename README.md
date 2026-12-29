@@ -248,6 +248,35 @@ for a program that is not reading its input.
 Questions can be turned off, one at a time or all together, with `requests`
 in `config.yaml` (see Configuration).
 
+### pty ask
+
+`pty ask` does all of the above for you, which is what a shell script wants:
+
+    pty ask [-q] [-t DURATION] SUBJECT NAME [ARG]
+
+It asks through its terminal (`/dev/tty`), so its output can go to a pipe or
+a `$(...)`, and it works wherever a program's question would: in a session,
+or on another machine you reached by ssh from one, if pty is installed
+there.  The answer, if there is one, is printed on the standard output.  The
+exit status says what happened:
+
+    0    pty answered, with the status ok
+    1    pty answered with some other status, which is printed
+    2    there is no pty: the terminal answered instead
+    3    nothing answered in time
+    4    it could not ask: no terminal, or bad arguments
+
+So this tells a script whether it is running under pty:
+
+    if pty ask -q server ayt; then ...
+
+`-q` leaves out the messages for statuses 1, 2 and 3.  `-t` sets how long to
+wait for an answer, 2 seconds unless you say otherwise; that only matters for
+a terminal that answers nothing, since pty and most terminals answer at once.
+Anything you typed while it was waiting is lost.
+
+`pty ask` with nothing after it is still the session named `ask`.
+
 ## ssh-agent and other sockets
 
 When you come back to a session from a new ssh login, the shell still has the
