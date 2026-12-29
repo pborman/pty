@@ -165,7 +165,8 @@ Some things are not recorded, because replaying them later would do harm:
 * The clipboard (OSC 52).  Replaying it would put old text on your clipboard.
 
 All of this applies only to the record.  Everything is passed straight
-through to the terminals that are attached when it happens.
+through to the terminals that are attached when it happens, except questions
+for pty itself (see Asking pty from a program).
 
 If a program dies in the middle of an escape sequence, the record could miss
 everything after it.  Typing `^C` ends any sequence pty is still waiting on.
@@ -182,6 +183,66 @@ When a program asks the terminal a question, every attached terminal answers.
 pty passes on the answers from the primary terminal only, or from the first
 terminal to answer if there is no primary one yet.  An answer does not make a
 terminal primary, since nobody typed it.
+
+## Asking pty from a program
+
+A program in a session can ask pty a question by writing this to its
+terminal:
+
+    ESC ] 7717 ; pty ; SUBJECT ; NAME TERM ESC [ c
+
+TERM is BEL or ST (`ESC \`).  SUBJECT and NAME are each 1 to 32 lower-case
+letters, digits and hyphens.  NAME may be followed by `;` and an argument,
+but no question uses one yet.  The session's server takes the question out of
+the output, so no terminal sees it and it is not recorded, and types the reply
+as input to the program:
+
+    ESC ] 7717 ; pty ; SUBJECT ; NAME ; STATUS ; BASE64 TERM
+
+SUBJECT, NAME and TERM are the ones in the question.  BASE64 is the answer
+itself, which may be empty.  STATUS is one of:
+
+    ok           BASE64 is the answer
+    unknown      this pty does not know that subject or name
+    bad          the question is malformed; SUBJECT and NAME are empty
+    noclient     it is about the terminal, and none is attached
+    noprimary    it is about the terminal, and none of them is primary yet
+
+The one question so far is `ayt` ("are you there") of the subject `server`.
+The answer is `ok` and nothing more:
+
+    ESC ] 7717 ; pty ; server ; ayt BEL ESC [ c       the question
+    ESC ] 7717 ; pty ; server ; ayt ; ok ; BEL        the reply
+
+The subject `client` is for questions about the primary terminal.  It has
+none yet, so all of them are `unknown`.
+
+Turn off echo and line buffering (raw mode will do) before asking.  The reply
+does not end with a newline, so a program reading whole lines never gets it.
+
+The `ESC [ c` at the end is a Primary Device Attributes query, which nearly
+every terminal answers.  It is part of the question, must be spelled exactly
+that way, and must come directly after TERM.  pty removes a question without
+it but does not reply.  With it, a program can tell whether pty is there from
+what it reads first:
+
+* The reply above: pty is there.  pty removed the `ESC [ c` too, so no answer
+  to that is coming.
+* An answer to the `ESC [ c`, which starts with `ESC [ ?`: there is no pty.
+  The terminal ignored the question and answered the query.  A pty from
+  before these questions existed looks the same.
+* Nothing: the terminal answers neither, or no terminal is there to answer,
+  so you still need a timeout.
+
+The reply comes from the nearest pty, the first one the program's output
+reaches.  If you ssh from a session to another machine and run the program
+there outside pty, the pty that answers is the one on the machine you came
+from.  If `tmux` or `screen` is between the program and pty, it swallows the
+question, and answers the `ESC [ c` itself.
+
+pty answers even when no terminal is attached.  It drops a question longer
+than 4096 bytes without replying, and it drops replies once 64 are waiting
+for a program that is not reading its input.
 
 ## ssh-agent and other sockets
 

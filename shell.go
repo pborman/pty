@@ -186,6 +186,9 @@ type Shell struct {
 	eb         *EscapeBuffer
 	primary    *Client                // the client that most recently took the session
 	waits      map[string]*answerWait // answers expected, by key (see answer.go)
+	requests   requestFilter          // takes requests to pty out of the output (see request.go)
+	replies    chan []byte            // replies to requests, for runReplies to write
+	dropping   bool                   // the last reply was dropped as replies was full
 	exiting    bool
 	rows, cols int
 }
@@ -204,6 +207,7 @@ func NewShell(session *Session) *Shell {
 		Args:    []string{"-" + path.Base(LoginShell)},
 		Env:     os.Environ(),
 		eb:      NewEscapeBuffer(0),
+		replies: make(chan []byte, replyQueueLimit),
 		session: session,
 	}
 	addRecordFilters(s.eb)
@@ -368,13 +372,16 @@ func (s *Shell) detach(c *Client) {
 //
 // A ^C in buf breaks any unterminated report sequence (such as an OSC 52)
 // the recorder is in the middle of, so that output from then on is recorded
-// again.  This is done before buf is written so that the program's response
-// to the ^C is recorded.
+// again, and any unterminated request to pty.  This is done before buf is
+// written so that the program's response to the ^C is recorded.
 func (s *Shell) Write(buf []byte) (int, error) {
 	if bytes.IndexByte(buf, ctrlC) >= 0 {
 		unlock := s.mu.Lock("Write")
 		if s.eb.Break() {
 			log.Infof("^C broke an unterminated escape sequence")
+		}
+		if s.requests.Break() {
+			log.Infof("^C broke an unterminated request")
 		}
 		unlock()
 	}
@@ -399,6 +406,22 @@ func (s *Shell) Done() bool {
 	}
 }
 
+// output records buf, output from the shell with any requests removed, and
+// passes it to the clients.  S.mu must be held.
+func (s *Shell) output(buf []byte) {
+	if len(buf) == 0 {
+		return
+	}
+	s.eb.Write(buf)
+	nbuf := append([]byte{}, buf...)
+	for c := range s.clients {
+		if !c.Output(nbuf) {
+			log.Infof("write to client %s failed", c.Name())
+			s.detach(c)
+		}
+	}
+}
+
 func (s *Shell) runout() {
 	var buf [8192]byte
 	r, err := s.pty.Read(buf[:])
@@ -409,16 +432,10 @@ func (s *Shell) runout() {
 			defer func() { unlock() }()
 
 			if r > 0 {
-				s.eb.Write(buf[:r])
-				nbuf := append([]byte{}, buf[:r]...)
-				for c := range s.clients {
-					if !c.Output(nbuf) {
-						log.Infof("write to client %s failed", c.Name())
-						s.detach(c)
-					}
-				}
+				s.output(s.requests.Filter(buf[:r], s.answerRequest))
 			}
 			if err != nil {
+				s.output(s.requests.Flush())
 				log.Infof("deleting all clients")
 				for c := range s.clients {
 					c := c
@@ -495,6 +512,7 @@ func (s *Shell) Start(debug bool) error {
 
 	// Give the shell a chance to change the tty settings
 	time.Sleep(time.Second / 10)
+	go s.runReplies()
 	go s.runout()
 	<-s.started
 	go func() {

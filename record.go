@@ -20,9 +20,10 @@ import (
 	"strings"
 )
 
-// What a shell writes is passed unchanged to the attached clients and also
-// recorded, and the record is replayed to each client that attaches.  Some
-// sequences must not be replayed:
+// What a shell writes, less any requests to pty itself (see request.go), is
+// passed unchanged to the attached clients and also recorded, and the record
+// is replayed to each client that attaches.  Some sequences must not be
+// replayed:
 //
 //   - Queries.  The terminal answers a query by typing the answer into the
 //     input, so a replayed query types a stale answer at whatever is reading

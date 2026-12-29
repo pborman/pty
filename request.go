@@ -1,0 +1,366 @@
+//   Copyright 2026 Paul Borman
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"strings"
+
+	"github.com/pborman/pty/log"
+)
+
+// A program running in a session can ask pty itself a question.  It writes,
+// as output,
+//
+//	ESC ] 7717 ; pty ; SUBJECT ; NAME [ ; ARG ] TERM ESC [ c
+//
+// where TERM is BEL or ST (ESC \), SUBJECT and NAME are each 1 to 32
+// characters of [a-z0-9-], and ARG is anything an OSC may hold (nothing uses
+// it yet).  The server removes the request from the output, so that neither
+// the clients nor the record see it, and types the reply into the shell's
+// input:
+//
+//	ESC ] 7717 ; pty ; SUBJECT ; NAME ; STATUS ; BASE64 TERM
+//
+// TERM is the one the request used.  STATUS is one of the status constants
+// below, and BASE64 (standard encoding, possibly empty) is the payload.  The
+// server answers from what it already knows; no client is involved, and there
+// need not be one.  So this is not part of the protocol between client and
+// server (see version.go), and the replies do not go through answer.go, which
+// deals with what terminals answer.
+//
+// The ESC [ c, a Primary DA, is part of the request and must be the next
+// three bytes of the output after TERM.  It has two uses:
+//
+//   - Where there is no pty, the terminal ignores the OSC and answers the DA,
+//     so the program is not left waiting.
+//   - A pty OSC without the DA is removed but not answered.  A pty server too
+//     old to know about requests records the OSC but not the DA, and
+//     replays the OSC to each client that attaches.  If that client is
+//     itself in a session of ours the replay arrives here, long after whoever
+//     asked has gone.  Likewise a reply that is echoed is not answered.
+//
+// Only an OSC that is terminated is a request.  One that is aborted (see
+// oscTerms) is passed on as it came.
+const (
+	requestIntro = "\033]7717;pty"
+	requestDA    = "\033[c"
+
+	// requestLimit is the most bytes held of a request between
+	// requestIntro and its terminator.  A longer one is dropped whole,
+	// with its DA, and is not answered.
+	requestLimit = 4096
+
+	// requestTokenLimit is the longest SUBJECT or NAME.
+	requestTokenLimit = 32
+
+	// replyQueueLimit is the most replies waiting for the program to read
+	// its input.  Replies past it are dropped.
+	replyQueueLimit = 64
+)
+
+// The statuses of a reply.
+const (
+	statusOK        = "ok"
+	statusUnknown   = "unknown"   // no such subject or name
+	statusBad       = "bad"       // the request does not fit the grammar
+	statusNoClient  = "noclient"  // about the client, but none is attached
+	statusNoPrimary = "noprimary" // about the client, but none is primary
+)
+
+// clientSubject is the subject of requests about the primary client.  Its
+// handlers are only called when there is one.
+const clientSubject = "client"
+
+// A requestHandler returns the payload of the reply to a request with the
+// argument arg ("" if it had none).  It is called with s.mu held, on the
+// goroutine that reads the shell's output, so it must not block.
+type requestHandler func(s *Shell, arg string) []byte
+
+// requestHandlers holds the handler for each request, by subject and name.
+var requestHandlers = map[string]map[string]requestHandler{
+	"server": {
+		// Are you there?
+		"ayt": func(*Shell, string) []byte { return nil },
+	},
+	clientSubject: {},
+}
+
+// A ptyRequest is a request that had its DA.
+type ptyRequest struct {
+	subject string // "" if the request is bad
+	name    string // "" if the request is bad
+	arg     string
+	term    string // the terminator, BEL or ST
+}
+
+// parseRequest returns the request with body, the bytes between requestIntro
+// and term.
+func parseRequest(body, term string) ptyRequest {
+	// Body is empty or starts with a semicolon, so parts[0] is empty.
+	parts := strings.SplitN(body, ";", 4)
+	if len(parts) < 3 || !isRequestToken(parts[1]) || !isRequestToken(parts[2]) {
+		return ptyRequest{term: term}
+	}
+	r := ptyRequest{subject: parts[1], name: parts[2], term: term}
+	if len(parts) == 4 {
+		r.arg = parts[3]
+	}
+	return r
+}
+
+func isRequestToken(s string) bool {
+	if len(s) == 0 || len(s) > requestTokenLimit {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// reply returns the reply to r.
+func (r ptyRequest) reply(status string, payload []byte) []byte {
+	return []byte(requestIntro + ";" + r.subject + ";" + r.name + ";" + status + ";" +
+		base64.StdEncoding.EncodeToString(payload) + r.term)
+}
+
+// The states of a requestFilter.
+type requestState int
+
+const (
+	requestNone    = requestState(iota) // ordinary output, or part of requestIntro
+	requestBody                         // requestIntro seen; collecting the body
+	requestWantsDA                      // the OSC is complete; the DA must be next
+)
+
+// A requestFilter removes requests from the shell's output.  A request may be
+// split across reads, so the filter keeps state between calls to Filter.
+type requestFilter struct {
+	state   requestState
+	matched int    // bytes of requestIntro or requestDA matched so far
+	sawESC  bool   // in the body, an ESC that may start ESC \
+	body    []byte // the body collected so far
+	tooBig  bool   // the body passed requestLimit and was dropped
+	term    string // the terminator, once it has been seen
+	out     []byte // reused output buffer
+}
+
+// Filter returns in with every request, and every pty OSC without a DA,
+// removed.  It calls request with each request.  The returned slice is only
+// valid until the next call to Filter or Flush.
+//
+// Bytes that may yet turn out to be part of a request are held until the next
+// call.  If they are not, they are returned then, unchanged and in order.
+func (f *requestFilter) Filter(in []byte, request func(ptyRequest)) []byte {
+	f.out = f.out[:0]
+	for i := 0; i < len(in); {
+		c := in[i]
+		switch f.state {
+		case requestNone:
+			switch {
+			case f.matched == 0:
+				x := bytes.IndexByte(in[i:], requestIntro[0])
+				if x < 0 {
+					f.out = append(f.out, in[i:]...)
+					return f.out
+				}
+				f.out = append(f.out, in[i:i+x]...)
+				i += x + 1
+				f.matched = 1
+			case f.matched < len(requestIntro) && c == requestIntro[f.matched]:
+				f.matched++
+				i++
+			case f.matched == len(requestIntro) && strings.IndexByte(";\007\030\032\033", c) >= 0:
+				// Ours, or it ends here.  Look at c as part
+				// of the body.
+				f.matched = 0
+				f.state = requestBody
+			default:
+				// Release the false start and look at c afresh.
+				f.out = append(f.out, requestIntro[:f.matched]...)
+				f.matched = 0
+			}
+
+		case requestBody:
+			switch {
+			case f.sawESC && c == '\\':
+				f.wantDA("\033\\")
+				i++
+			case f.sawESC:
+				// Aborted by the ESC, which starts whatever c
+				// is part of, perhaps another request.
+				f.abort()
+				f.matched = 1
+			case c == '\007':
+				f.wantDA("\007")
+				i++
+			case c == '\030' || c == '\032':
+				if !f.tooBig {
+					f.body = append(f.body, c)
+				}
+				f.abort()
+				i++
+			case c == '\033':
+				f.sawESC = true
+				i++
+			default:
+				if len(f.body) >= requestLimit {
+					f.body = f.body[:0]
+					f.tooBig = true
+				}
+				if !f.tooBig {
+					f.body = append(f.body, c)
+				}
+				i++
+			}
+
+		case requestWantsDA:
+			if c == requestDA[f.matched] {
+				f.matched++
+				i++
+				if f.matched == len(requestDA) {
+					f.finish(request)
+				}
+				break
+			}
+			// There is no DA, so there is no reply.  An ESC may
+			// start a request.
+			matched := f.matched
+			f.reset()
+			if matched == 1 {
+				f.matched = 1
+			} else {
+				f.out = append(f.out, requestDA[:matched]...)
+			}
+		}
+	}
+	return f.out
+}
+
+// wantDA notes that the OSC ended with term.
+func (f *requestFilter) wantDA(term string) {
+	f.state = requestWantsDA
+	f.sawESC = false
+	f.term = term
+}
+
+// abort releases an OSC that was aborted, unless it was too big to keep.
+func (f *requestFilter) abort() {
+	if !f.tooBig {
+		f.out = append(f.out, requestIntro...)
+		f.out = append(f.out, f.body...)
+	}
+	f.reset()
+}
+
+func (f *requestFilter) finish(request func(ptyRequest)) {
+	if f.tooBig {
+		log.Warnf("request: more than %d bytes, dropped", requestLimit)
+		f.reset()
+		return
+	}
+	r := parseRequest(string(f.body), f.term)
+	f.reset()
+	request(r)
+}
+
+func (f *requestFilter) reset() {
+	f.state = requestNone
+	f.matched = 0
+	f.sawESC = false
+	f.body = f.body[:0]
+	f.tooBig = false
+	f.term = ""
+}
+
+// Flush returns the bytes that are held, when no more output is coming.  The
+// start of a pty OSC that never ended is dropped.
+func (f *requestFilter) Flush() []byte {
+	f.out = f.out[:0]
+	switch f.state {
+	case requestNone:
+		f.out = append(f.out, requestIntro[:f.matched]...)
+	case requestWantsDA:
+		f.out = append(f.out, requestDA[:f.matched]...)
+	}
+	f.reset()
+	return f.out
+}
+
+// Break abandons a pty OSC that has not ended, discarding what is held of it,
+// and reports whether there was one.  It is EscapeBuffer.Break for the
+// filter: without it a program that died part way through a request could
+// keep all later output from the clients and the record.
+func (f *requestFilter) Break() bool {
+	if f.state != requestBody {
+		return false
+	}
+	f.reset()
+	return true
+}
+
+// answerRequest queues the reply to r.  S.mu must be held.  It never blocks:
+// it is called by the goroutine that reads the shell's output, and a program
+// that is writing output may not read its input until the output is taken.
+func (s *Shell) answerRequest(r ptyRequest) {
+	status, payload := s.handleRequest(r)
+	select {
+	case s.replies <- r.reply(status, payload):
+		s.dropping = false
+	default:
+		// Log just the first of a run, as there may be thousands.
+		if !s.dropping {
+			log.Warnf("request %s;%s: %d replies are waiting to be read; dropping replies", r.subject, r.name, replyQueueLimit)
+		}
+		s.dropping = true
+	}
+}
+
+// handleRequest returns the status and payload of the reply to r.  S.mu must
+// be held.
+func (s *Shell) handleRequest(r ptyRequest) (string, []byte) {
+	if r.subject == "" {
+		return statusBad, nil
+	}
+	h := requestHandlers[r.subject][r.name]
+	if h == nil {
+		return statusUnknown, nil
+	}
+	if r.subject == clientSubject && s.primary == nil {
+		if len(s.clients) == 0 {
+			return statusNoClient, nil
+		}
+		return statusNoPrimary, nil
+	}
+	return statusOK, h(s, r.arg)
+}
+
+// runReplies writes queued replies to the shell's input until the shell is
+// done.  Only this goroutine waits if the program is not reading.
+func (s *Shell) runReplies() {
+	for {
+		select {
+		case <-s.done:
+			return
+		case reply := <-s.replies:
+			s.Write(reply) // logs any error
+		}
+	}
+}
