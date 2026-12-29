@@ -36,10 +36,22 @@ var config = struct {
 	CloseTimeout time.Duration `yaml:"close_timeout"`
 }{}
 
+// configPath returns the path of config.yaml.
+func configPath() string {
+	return filepath.Join(user.HomeDir, rcdir, "config.yaml")
+}
+
 func ReadConfig() error {
-	data, err := ioutil.ReadFile(filepath.Join(user.HomeDir, rcdir, "config.yaml"))
+	// The stamp is taken before the file is read, so that a change made
+	// in between is seen as one later (see envList).
+	stamp, err := stampFile(configPath())
+	if err != nil {
+		return err
+	}
+	data, err := ioutil.ReadFile(configPath())
 	if err != nil {
 		if os.IsNotExist(err) {
+			clientEnv.set(fileStamp{}, nil)
 			return nil
 		}
 		return err
@@ -47,6 +59,10 @@ func ReadConfig() error {
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return err
 	}
+	if err := checkEnvPatterns(config.Requests.Env); err != nil {
+		return err
+	}
+	clientEnv.set(stamp, config.Requests.Env)
 	rules, err := compileSequences(append(append([]SequenceConfig{}, builtinSequences...), config.Sequences...))
 	if err != nil {
 		return err

@@ -125,6 +125,7 @@ func TestFindAnswer(t *testing.T) {
 		{"ok ST", aytReplyST, askOK, "ok", ""},
 		{"payload", "\033]7717;pty;server;ayt;ok;aGk=\007", askOK, "ok", "hi"},
 		{"refused", "\033]7717;pty;server;ayt;disabled;\007", askRefused, "disabled", ""},
+		{"unset", "\033]7717;pty;server;ayt;unset;\007", askUnset, "unset", ""},
 		{"a status of a later pty", "\033]7717;pty;server;ayt;later;aGk=\007", askRefused, "later", "hi"},
 		{"bad", badReply, askRefused, "bad", ""},
 		{"no pty", daReply, askNoPty, "", ""},

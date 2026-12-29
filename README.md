@@ -193,9 +193,9 @@ terminal:
 
 TERM is BEL or ST (`ESC \`).  SUBJECT and NAME are each 1 to 32 lower-case
 letters, digits and hyphens.  NAME may be followed by `;` and an argument,
-but no question uses one yet.  The session's server takes the question out of
-the output, so no terminal sees it and it is not recorded, and types the reply
-as input to the program:
+for a question that takes one.  The session's server takes the question out
+of the output, so no terminal sees it and it is not recorded, and types the
+reply as input to the program:
 
     ESC ] 7717 ; pty ; SUBJECT ; NAME ; STATUS ; BASE64 TERM
 
@@ -204,10 +204,14 @@ itself, which may be empty.  STATUS is one of:
 
     ok           BASE64 is the answer
     unknown      this pty does not know that subject or name
-    bad          the question is malformed; SUBJECT and NAME are empty
+    bad          the question is malformed; if it is SUBJECT or NAME that
+                 is wrong, both are empty in the reply
     noclient     it is about the terminal, and none is attached
     noprimary    it is about the terminal, and none of them is primary yet
     disabled     that question is turned off in config.yaml
+    unset        what was asked for has no value
+    denied       the terminal's pty does not give that out
+    noanswer     the terminal's pty is too old to be asked, or did not answer
 
 The subject `server` has two questions.  `ayt` ("are you there") is answered
 `ok` and nothing more:
@@ -222,8 +226,33 @@ includes the path of the server's binary, so it tells that to anything that
 can write to your terminal, a machine you ssh to from the session included;
 `disable` it in `config.yaml` if you would rather it did not.
 
-The subject `client` is for questions about the primary terminal.  It has
-none yet, so all of them are `unknown`.
+The subject `client` is for questions about the primary terminal, the one
+you last typed in.  It has one question, `env`, which asks for an environment
+variable of the pty running in that terminal.  The argument is the variable's
+name:
+
+    ESC ] 7717 ; pty ; client ; env ; DISPLAY BEL ESC [ c
+    ESC ] 7717 ; pty ; client ; env ; ok ; OjA= BEL
+
+(`OjA=` is `:0`.)  The server does not know the answer, so it passes the
+question to that terminal's pty and waits up to a second for it.  That pty
+gives out only the variables you have listed in `config.yaml` (see `env`
+under Configuration), which is none until you list some.  The reply is:
+
+    ok           BASE64 is the value, which may be empty
+    unset        the variable is not set there
+    denied       the variable is not on the list, whether or not it is set;
+                 or its value is longer than 32768 bytes
+    noanswer     that pty is older than this question, or it did not answer
+                 within the second
+    bad          there is no name, or the name has an `=` in it
+
+A variable named in `forward` (see ssh-agent and other sockets) is different.
+The server answers for it itself, with the path of pty's own socket, which is
+the value the shell should have.
+
+Replies are typed in the order the questions were asked, so a question asked
+straight after an `env` waits for it.
 
 Turn off echo and line buffering (raw mode will do) before asking.  The reply
 does not end with a newline, so a program reading whole lines never gets it.
@@ -273,12 +302,13 @@ exit status says what happened:
     2    there is no pty: the terminal answered instead
     3    nothing answered in time
     4    it could not ask: no terminal, or bad arguments
+    5    pty answered with the status unset, which is printed
 
 So this tells a script whether it is running under pty:
 
     if pty --ask -q server ayt; then ...
 
-`-q` leaves out the messages for statuses 1, 2 and 3.  `-t` sets how long to
+`-q` leaves out the messages for statuses 1, 2, 3 and 5.  `-t` sets how long to
 wait for an answer, 2 seconds unless you say otherwise; that only matters for
 a terminal that answers nothing, since pty and most terminals answer at once.
 Anything you typed while it was waiting is lost.
@@ -306,6 +336,71 @@ created the session had the variable set; pty does not invent one.
 
 The other way is `^P : ssh` at a shell prompt, which types the current
 `SSH_AUTH_SOCK=...` into the shell for you.
+
+## Other variables from the terminal
+
+`SSH_CONNECTION`, `SSH_CLIENT`, `DISPLAY` and the other variables that
+describe a login go stale the same way: the shell keeps the ones from the
+login that created the session.  `pty --ask client env NAME` prints the value
+NAME has in the pty of the terminal you are typing in, so a shell function
+can bring them up to date.
+
+First say which variables pty may give out, in `~/.pty/config.yaml`:
+
+    requests:
+      env:
+        - SSH_CONNECTION
+        - SSH_CLIENT
+        - DISPLAY
+
+Anything that can write to your terminal and read from it can ask for them,
+and that includes a program on a machine you ssh to from the session.  List
+only what you do not mind such a program learning; `SSH_CONNECTION`, for one,
+holds the address you logged in from.
+
+Then put this where your shell reads it at startup.  It works in sh, bash,
+zsh, ksh and dash:
+
+    ptyenv() {
+        for _v in SSH_CONNECTION SSH_CLIENT DISPLAY; do
+            _x=$(pty --ask -q client env "$_v")
+            case $? in
+            0) export "$_v=$_x" ;;
+            5) unset "$_v" ;;
+            esac
+        done
+        unset _v _x
+    }
+
+Run `ptyenv` when you come back to the session.  Each variable the terminal
+has is set to its value there, and each one it does not have is unset.  A
+variable is left as it was if pty will not give it out, if the terminal's pty
+is too old to be asked, or if there is no pty at all.
+
+csh and tcsh have no functions, and a `foreach` cannot go in an alias, so the
+loop goes in a file of its own, say `~/.ptyenv.csh`:
+
+    foreach v (SSH_CONNECTION SSH_CLIENT DISPLAY)
+        set x = "`pty --ask -q client env $v`"
+        set s = $status
+        if ($s == 0) then
+            setenv $v "$x"
+        else if ($s == 5) then
+            unsetenv $v
+        endif
+    end
+    unset v x s
+
+and `~/.cshrc` gets an alias that reads it:
+
+    alias ptyenv 'source ~/.ptyenv.csh'
+
+A variable you `forward` may be in the function's list too.  pty answers for
+it with its own socket, so `ptyenv` does not undo the forwarding, and it need
+not be under `env`.
+
+Each variable is a question of its own, and what you type while `ptyenv` is
+running may be lost.
 
 ## Configuration
 
@@ -348,6 +443,9 @@ a program):
       disable:
         - client
         - server;ayt
+      env:
+        - SSH_CONNECTION
+        - LC_*
 
 Each entry of `disable` is `SUBJECT;NAME`, which turns off that one question,
 or `SUBJECT` alone, which turns off every question with that subject,
@@ -362,7 +460,25 @@ goes on to the terminal like anything else and gets no reply from pty, so to
 the program there is no pty, or if this session is inside another pty's, that
 one answers.  Leaving `enabled` out is the same as `true`.
 
-`requests` is also read when the session is created.
+`enabled` and `disable` are also read when the session is created.
+
+`env` lists the environment variables a pty gives out when a program asks for
+one of its terminal (see Other variables from the terminal).  Each entry is a
+shell pattern that has to match the whole name: `*` is any run of characters,
+`?` is any one character, and `[A-Z]` is one character of a set.  So `LC_*`
+matches `LC_ALL`, and `TER` does not match `TERM`.  Capitals matter.  Put
+quotes around an entry that starts with `*` or `[`, as in `'*_PROXY'`, or
+YAML takes it for something of its own and pty stops with an error.  With no
+`env`, pty gives out nothing.
+
+`env` is the one entry that is not fixed when pty starts.  It is used by the
+pty attached to the terminal, not by the session's server, and that pty looks
+at `config.yaml` each time it is asked for a variable.  If the file is not
+the one it last read (the inode, size or modification time differs) it reads
+the list again, so a change to `env` takes effect at the next question,
+without detaching.  Nothing else in the file is read again.  If the file
+cannot be read at that point, or the list has a mistake in it, pty gives out
+nothing until it is put right, and says why in its log (see Files).
 
 Each entry in `sequences` names more sequences to keep out of the record,
 and optionally the answer the terminal gives to each, which is then passed on

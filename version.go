@@ -38,7 +38,7 @@ import (
 // protocolVersion must be bumped whenever a message kind is added or the
 // meaning of one changes, and a constant naming the first version with the
 // change added below it, for code that needs to know whether the peer has it.
-const protocolVersion = 1
+const protocolVersion = 2
 
 // The first protocol version with each feature.  Supports(versionX) is true
 // if the peer has feature X.
@@ -47,6 +47,10 @@ const (
 	// between 2026-11-25 and version 1 also handled it, but cannot be
 	// told apart from older ones, so they are not sent it.)
 	versionClear = 1
+
+	// versionEnv: the server may send the client an askEnvMessage, which
+	// the client answers with an envMessage (see env.go).
+	versionEnv = 2
 )
 
 // versionPayload is the payload of our versionMessage.

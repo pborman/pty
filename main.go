@@ -501,6 +501,9 @@ func clientCommand(w *MessengerWriter, kind messageKind, data []byte, ready chan
 		}
 	case pingMessage:
 		w.Send(ackMessage, data)
+	case askEnvMessage:
+		// Only a server that knows we are at versionEnv sends this.
+		answerEnv(w, data)
 	case psMessage:
 		psAnswer(data)
 	case ackMessage:

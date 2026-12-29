@@ -398,8 +398,8 @@ func TestShellRequestEcho(t *testing.T) {
 }
 
 func TestShellRequestClientSubject(t *testing.T) {
-	requestHandlers[clientSubject]["test"] = func(s *Shell, arg string) []byte {
-		return []byte(s.primary.Name() + "\n" + arg)
+	requestHandlers[clientSubject]["test"] = func(s *Shell, arg string) requestAnswer {
+		return answerOK([]byte(s.primary.Name() + "\n" + arg))
 	}
 	// Deleted once the shell is done (cleanups run last to first).
 	t.Cleanup(func() { delete(requestHandlers[clientSubject], "test") })
@@ -516,7 +516,7 @@ func TestShellRequestDisabled(t *testing.T) {
 		"client":      true,
 		"later;thing": true,
 	}})
-	requestHandlers["server"]["test"] = func(*Shell, string) []byte { return []byte("hi") }
+	requestHandlers["server"]["test"] = func(*Shell, string) requestAnswer { return answerOK([]byte("hi")) }
 	t.Cleanup(func() { delete(requestHandlers["server"], "test") })
 	rs := newRequestShell(t)
 

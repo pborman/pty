@@ -53,16 +53,18 @@ func TestMessageKindValues(t *testing.T) {
 		{dumpMessage, 18},
 		{clearMessage, 19},
 		{versionMessage, 20},
+		{askEnvMessage, 21},
+		{envMessage, 22},
 	} {
 		if int(tt.kind) != tt.want {
 			t.Errorf("%v = %d, want %d", tt.kind, int(tt.kind), tt.want)
 		}
 	}
 	// Every kind has a name, and no two kinds share a value.
-	if len(messageNames) != 21 {
-		t.Errorf("messageNames has %d kinds, want 21", len(messageNames))
+	if len(messageNames) != 23 {
+		t.Errorf("messageNames has %d kinds, want 23", len(messageNames))
 	}
-	for k := messageKind(0); k <= versionMessage; k++ {
+	for k := messageKind(0); k <= envMessage; k++ {
 		if _, ok := messageNames[k]; !ok {
 			t.Errorf("kind %d has no name", k)
 		}

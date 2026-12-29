@@ -33,6 +33,7 @@ import (
 // the agent usable across detach and reattach from different ssh logins.
 type forwarder struct {
 	lconn  net.Listener
+	socket string // path of our own socket, which the shell is given
 	mu     *mutex.Mutex
 	remote string // path of the client's socket to forward to
 }
@@ -56,6 +57,18 @@ func SetForwarder(name, remote string) error {
 	return nil
 }
 
+// ForwarderSocket returns the path of the forwarder's own socket for the
+// variable name, and whether name is forwarded.
+func ForwarderSocket(name string) (string, bool) {
+	forwardersMu.Lock()
+	defer forwardersMu.Unlock()
+	f := forwarders[name]
+	if f == nil {
+		return "", false
+	}
+	return f.socket, true
+}
+
 // NewForwarder listens on the unix domain socket socket and forwards each
 // connection to remote, which SetForwarder may later change.
 func NewForwarder(name, socket, remote string) error {
@@ -67,6 +80,7 @@ func NewForwarder(name, socket, remote string) error {
 	f := &forwarder{
 		mu:     mutex.New("Forwarder: " + name),
 		lconn:  conn,
+		socket: socket,
 		remote: remote,
 	}
 	forwardersMu.Lock()

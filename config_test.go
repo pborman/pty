@@ -127,6 +127,7 @@ func TestReadConfigRequests(t *testing.T) {
 	defer func() { config = old }()
 	oldRules := requestRules
 	defer func() { requestRules = oldRules }()
+	defer clientEnv.set(fileStamp{}, nil)
 
 	dir := filepath.Join(user.HomeDir, rcdir)
 	os.MkdirAll(dir, 0700)
@@ -160,10 +161,26 @@ func TestReadConfigRequests(t *testing.T) {
 	check("requests:\n  enabled: true\n", false)
 	check("requests:\n  enabled: false\n", true)
 	check("requests:\n  disable:\n    - client\n    - server;ayt\n", false, "client", "server;ayt")
+	// The env list is the client's, and does not change what the server
+	// answers.
+	check("requests:\n  env:\n    - TERM\n    - LC_*\n    - '*_PROXY'\n", false)
+	if !clientEnv.allows("TERM") || !clientEnv.allows("LC_ALL") || !clientEnv.allows("NO_PROXY") || clientEnv.allows("TER") {
+		t.Errorf("the env list read is %q", clientEnv.patterns)
+	}
+	check("requests:\n  enabled: true\n", false)
+	if clientEnv.allows("TERM") {
+		t.Errorf("with no env list, the list is %q", clientEnv.patterns)
+	}
+
 	// A request this pty has never heard of may be disabled.
 	check("requests:\n  enabled: false\n  disable:\n    - later;thing\n", true, "later;thing")
 
 	for _, bad := range []string{
+		"requests:\n  env:\n    - '[A-Z'\n",
+		"requests:\n  env:\n    - ''\n",
+		"requests:\n  env: TERM\n",
+		// YAML takes a leading * for something of its own.
+		"requests:\n  env:\n    - *_PROXY\n",
 		"requests:\n  disable:\n    - Server;ayt\n",
 		"requests:\n  disable:\n    - server;ayt;arg\n",
 		"requests:\n  disable:\n    - ;ayt\n",

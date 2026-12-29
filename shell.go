@@ -94,6 +94,8 @@ const (
 	dumpMessage      = messageKind(18) // Cause the server to dump
 	clearMessage     = messageKind(19) // The terminal was cleared; see clear.go
 	versionMessage   = messageKind(20) // protocol version; see version.go
+	askEnvMessage    = messageKind(21) // the server asks for a variable; see env.go
+	envMessage       = messageKind(22) // the client's answer to askEnvMessage
 )
 
 var messageNames = map[messageKind]string{
@@ -118,6 +120,8 @@ var messageNames = map[messageKind]string{
 	dumpMessage:      "dumpMessage",
 	clearMessage:     "clearMessage",
 	versionMessage:   "versionMessage",
+	askEnvMessage:    "askEnvMessage",
+	envMessage:       "envMessage",
 }
 
 func (m messageKind) String() string {
@@ -188,8 +192,10 @@ type Shell struct {
 	waits      map[string]*answerWait // answers expected, by key (see answer.go)
 	policy     requestPolicy          // which requests to pty are answered (see request.go)
 	requests   requestFilter          // takes requests to pty out of the output
-	replies    chan []byte            // replies to requests, for runReplies to write
+	replies    chan queuedReply       // replies to requests, for runReplies to write
 	dropping   bool                   // the last reply was dropped as replies was full
+	envWait    *envWait               // the client answer runReplies is waiting for (see env.go)
+	envID      uint64                 // the ID of the last askEnvMessage
 	exiting    bool
 	rows, cols int
 }
@@ -209,7 +215,7 @@ func NewShell(session *Session) *Shell {
 		Env:     os.Environ(),
 		eb:      NewEscapeBuffer(0),
 		policy:  requestRules,
-		replies: make(chan []byte, replyQueueLimit),
+		replies: make(chan queuedReply, replyQueueLimit),
 		session: session,
 	}
 	addRecordFilters(s.eb)

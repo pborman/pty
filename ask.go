@@ -53,6 +53,7 @@ const (
 	askNoPty    = 2 // the terminal answered the DA: there is no pty
 	askNoAnswer = 3 // nothing answered in time
 	askFailed   = 4 // the request could not be made, or the reply not read
+	askUnset    = 5 // pty answered, with the status unset
 )
 
 const (
@@ -65,7 +66,7 @@ const (
 
 // An askAnswer is what came of a request.
 type askAnswer struct {
-	result  int    // askOK, askRefused, askNoPty, askNoAnswer or askFailed
+	result  int    // askOK, askRefused, askUnset, askNoPty, askNoAnswer or askFailed
 	status  string // the reply's status, if pty answered
 	payload []byte // the reply's payload, decoded
 	err     error  // why, if result is askFailed
@@ -92,7 +93,7 @@ func hasOption(args []string, option string) ([]string, bool) {
 
 // askOptions are the options that follow --ask.
 type askOptions struct {
-	Quiet   bool          `getopt:"--quiet -q            print no message for exit statuses 1, 2 and 3"`
+	Quiet   bool          `getopt:"--quiet -q            print no message for exit statuses 1, 2, 3 and 5"`
 	Timeout time.Duration `getopt:"--timeout -t=DURATION how long to wait for an answer"`
 	Help    bool          `getopt:"--help                print this help"`
 }
@@ -108,12 +109,17 @@ Exit status:
   2  there is no pty: the terminal answered instead
   3  nothing answered in time
   4  it could not ask: no terminal, or bad arguments
+  5  pty answered with the status unset: what was asked for has no value
 
 To tell whether you are under pty:
   if pty --ask -q server ayt; then ...
 
 To see which build the session's server is (pty --version is for this pty):
   pty --ask server version
+
+To get an environment variable of the terminal you are typing in, if its pty
+gives that one out (see requests: env: in the README):
+  DISPLAY=$(pty --ask client env DISPLAY)
 `
 
 // newAskOptions returns the options for --ask with their defaults, a
@@ -204,7 +210,7 @@ func askMain(args []string) int {
 	}
 	if !opts.Quiet {
 		switch a.result {
-		case askRefused:
+		case askRefused, askUnset:
 			fmt.Fprintf(os.Stderr, "pty --ask: %s;%s: %s\n", subject, name, a.status)
 		case askNoPty:
 			fmt.Fprintf(os.Stderr, "pty --ask: there is no pty; the terminal answered\n")
@@ -403,8 +409,11 @@ loop:
 		return askAnswer{result: askFailed, err: fmt.Errorf("the reply's payload is not base64: %v", err)}, n, true
 	}
 	a = askAnswer{result: askRefused, status: f[2], payload: payload}
-	if a.status == statusOK {
+	switch a.status {
+	case statusOK:
 		a.result = askOK
+	case statusUnset:
+		a.result = askUnset
 	}
 	return a, n, true
 }

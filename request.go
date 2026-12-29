@@ -29,19 +29,23 @@ import (
 //	ESC ] 7717 ; pty ; SUBJECT ; NAME [ ; ARG ] TERM ESC [ c
 //
 // where TERM is BEL or ST (ESC \), SUBJECT and NAME are each 1 to 32
-// characters of [a-z0-9-], and ARG is anything an OSC may hold (nothing uses
-// it yet).  The server removes the request from the output, so that neither
-// the clients nor the record see it, and types the reply into the shell's
-// input:
+// characters of [a-z0-9-], and ARG is anything an OSC may hold.  The server
+// removes the request from the output, so that neither the clients nor the
+// record see it, and types the reply into the shell's input:
 //
 //	ESC ] 7717 ; pty ; SUBJECT ; NAME ; STATUS ; BASE64 TERM
 //
 // TERM is the one the request used.  STATUS is one of the status constants
-// below, and BASE64 (standard encoding, possibly empty) is the payload.  The
-// server answers from what it already knows; no client is involved, and there
-// need not be one.  So this is not part of the protocol between client and
-// server (see version.go), and the replies do not go through answer.go, which
-// deals with what terminals answer.
+// below, and BASE64 (standard encoding, possibly empty) is the payload.
+// Replies are typed in the order the requests were made.  They do not go
+// through answer.go, which deals with what terminals answer.
+//
+// The server answers a request about itself from what it already knows; no
+// client is involved, and there need not be one.  A request about the
+// client may be one only the client can answer.  The server then asks the
+// primary client and waits a short time for its answer (see env.go), which
+// is part of the protocol between client and server (see version.go).  The
+// replies to later requests wait behind it.
 //
 // The ESC [ c, a Primary DA, is part of the request and must be the next
 // three bytes of the output after TERM.  It has two uses:
@@ -88,28 +92,53 @@ const (
 	statusNoClient  = "noclient"  // about the client, but none is attached
 	statusNoPrimary = "noprimary" // about the client, but none is primary
 	statusDisabled  = "disabled"  // turned off in config.yaml
+	statusUnset     = "unset"     // what was asked for has no value
+	statusDenied    = "denied"    // the client does not give that out
+	statusNoAnswer  = "noanswer"  // the client is too old to be asked, or did not answer
 )
 
 // clientSubject is the subject of requests about the primary client.  Its
 // handlers are only called when there is one.
 const clientSubject = "client"
 
-// A requestHandler returns the payload of the reply to a request with the
-// argument arg ("" if it had none).  It is called with s.mu held, on the
-// goroutine that reads the shell's output, so it must not block.
-type requestHandler func(s *Shell, arg string) []byte
+// A requestAnswer is a handler's answer to a request: the status and payload
+// of the reply or, if they have to be waited for, the function that returns
+// them.
+type requestAnswer struct {
+	status  string
+	payload []byte
+
+	// wait, if it is not nil, is called for the status and payload when
+	// the reply's turn to be typed comes.  It is called by runReplies,
+	// with no lock held, and may block for a short time.
+	wait func() (status string, payload []byte)
+}
+
+// answerOK returns the answer with the status ok and payload.
+func answerOK(payload []byte) requestAnswer {
+	return requestAnswer{status: statusOK, payload: payload}
+}
+
+// A requestHandler answers a request with the argument arg ("" if it had
+// none).  It is called with s.mu held, on the goroutine that reads the
+// shell's output, so it must not block.
+type requestHandler func(s *Shell, arg string) requestAnswer
 
 // requestHandlers holds the handler for each request, by subject and name.
 var requestHandlers = map[string]map[string]requestHandler{
 	"server": {
 		// Are you there?
-		"ayt": func(*Shell, string) []byte { return nil },
+		"ayt": func(*Shell, string) requestAnswer { return answerOK(nil) },
 
 		// Which build is the server?  The answer is what pty
 		// --version prints (see build.go), for this process.
-		"version": func(*Shell, string) []byte { return []byte(thisBuild) },
+		"version": func(*Shell, string) requestAnswer { return answerOK([]byte(thisBuild)) },
 	},
-	clientSubject: {},
+	clientSubject: {
+		// What is the primary client's environment variable arg?
+		// See env.go.
+		"env": envRequest,
+	},
 }
 
 // A RequestsConfig is the requests entry of config.yaml:
@@ -119,13 +148,20 @@ var requestHandlers = map[string]map[string]requestHandler{
 //	  disable:
 //	    - client
 //	    - server;ayt
+//	  env:
+//	    - SSH_CONNECTION
 //
 // Enabled false turns requests off altogether; leaving it out is the same as
 // true.  Each entry of Disable is SUBJECT;NAME, for one request, or SUBJECT,
-// for every request with that subject, including any added later.
+// for every request with that subject, including any added later.  The
+// server goes by Enabled and Disable as they were when the session was made.
+//
+// Env is the client's: the variables it gives out to client;env, which it
+// reads again whenever it is asked (see env.go).
 type RequestsConfig struct {
 	Enabled *bool    `yaml:"enabled"`
 	Disable []string `yaml:"disable"`
+	Env     []string `yaml:"env"`
 }
 
 // A requestPolicy is a compiled RequestsConfig.
@@ -373,13 +409,19 @@ func (f *requestFilter) Break() bool {
 	return true
 }
 
+// A queuedReply is the reply to a request, waiting for runReplies to type
+// it.
+type queuedReply struct {
+	r ptyRequest
+	a requestAnswer
+}
+
 // answerRequest queues the reply to r.  S.mu must be held.  It never blocks:
 // it is called by the goroutine that reads the shell's output, and a program
 // that is writing output may not read its input until the output is taken.
 func (s *Shell) answerRequest(r ptyRequest) {
-	status, payload := s.handleRequest(r)
 	select {
-	case s.replies <- r.reply(status, payload):
+	case s.replies <- queuedReply{r, s.handleRequest(r)}:
 		s.dropping = false
 	default:
 		// Log just the first of a run, as there may be thousands.
@@ -390,39 +432,43 @@ func (s *Shell) answerRequest(r ptyRequest) {
 	}
 }
 
-// handleRequest returns the status and payload of the reply to r.  S.mu must
-// be held.
-func (s *Shell) handleRequest(r ptyRequest) (string, []byte) {
+// handleRequest returns the answer to r.  S.mu must be held.
+func (s *Shell) handleRequest(r ptyRequest) requestAnswer {
 	if r.subject == "" {
-		return statusBad, nil
+		return requestAnswer{status: statusBad}
 	}
 	// Disabled comes before unknown, so that a disabled request does
 	// not tell whether this pty knows it.
 	if s.policy.disabled[r.subject] || s.policy.disabled[r.subject+";"+r.name] {
-		return statusDisabled, nil
+		return requestAnswer{status: statusDisabled}
 	}
 	h := requestHandlers[r.subject][r.name]
 	if h == nil {
-		return statusUnknown, nil
+		return requestAnswer{status: statusUnknown}
 	}
 	if r.subject == clientSubject && s.primary == nil {
 		if len(s.clients) == 0 {
-			return statusNoClient, nil
+			return requestAnswer{status: statusNoClient}
 		}
-		return statusNoPrimary, nil
+		return requestAnswer{status: statusNoPrimary}
 	}
-	return statusOK, h(s, r.arg)
+	return h(s, r.arg)
 }
 
-// runReplies writes queued replies to the shell's input until the shell is
-// done.  Only this goroutine waits if the program is not reading.
+// runReplies writes queued replies to the shell's input, in the order their
+// requests were made, until the shell is done.  Only this goroutine waits:
+// for a client that is being asked, and for a program that is not reading.
 func (s *Shell) runReplies() {
 	for {
 		select {
 		case <-s.done:
 			return
-		case reply := <-s.replies:
-			s.Write(reply) // logs any error
+		case q := <-s.replies:
+			status, payload := q.a.status, q.a.payload
+			if q.a.wait != nil {
+				status, payload = q.a.wait()
+			}
+			s.Write(q.r.reply(status, payload)) // logs any error
 		}
 	}
 }
