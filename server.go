@@ -211,6 +211,8 @@ func (s *Shell) attach(c net.Conn) {
 				s.ClearScreen(client, msg)
 			case envMessage:
 				s.envAnswered(client, msg)
+			case originMessage:
+				client.SetOrigin(msg)
 			case escapeMessage:
 				// Only the copy is made with s.mu held: a
 				// client that is not reading would block the

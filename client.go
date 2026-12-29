@@ -74,6 +74,7 @@ type Client struct {
 	out     io.Writer
 	primary bool
 	pid     int
+	origin  string // where it is connected from; see Origin
 
 	// queued is the number of bytes of terminal output (dataMessage)
 	// in buffers, not counting a resync screen.

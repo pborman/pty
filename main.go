@@ -498,6 +498,7 @@ func clientCommand(w *MessengerWriter, kind messageKind, data []byte, ready chan
 		// sends its version would not understand ours.
 		if server.set(v) {
 			w.Send(versionMessage, versionPayload())
+			sendOrigin(w, server)
 		}
 	case pingMessage:
 		w.Send(ackMessage, data)

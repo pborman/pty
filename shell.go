@@ -96,6 +96,7 @@ const (
 	versionMessage   = messageKind(20) // protocol version; see version.go
 	askEnvMessage    = messageKind(21) // the server asks for a variable; see env.go
 	envMessage       = messageKind(22) // the client's answer to askEnvMessage
+	originMessage    = messageKind(23) // where the client is connected from; see origin.go
 )
 
 var messageNames = map[messageKind]string{
@@ -122,6 +123,7 @@ var messageNames = map[messageKind]string{
 	versionMessage:   "versionMessage",
 	askEnvMessage:    "askEnvMessage",
 	envMessage:       "envMessage",
+	originMessage:    "originMessage",
 }
 
 func (m messageKind) String() string {
@@ -577,6 +579,9 @@ func (s *Shell) List(me *Client) {
 	lines := make([]string, 0, len(s.clients))
 	for c := range s.clients {
 		name := c.Name()
+		if origin := c.Origin(); origin != "" {
+			name += " (" + origin + ")"
+		}
 		if c == me {
 			name += " *"
 		}

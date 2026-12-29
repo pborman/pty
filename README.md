@@ -117,7 +117,8 @@ a shell would split it, so quotes work.  The commands are:
 
     help              list the commands
     title [TEXT]      show the session's title, or set it to TEXT
-    list              list the terminals attached to the session (* is you)
+    list              list the terminals attached to the session and where
+                      each is connected from (* is you)
     excl              disconnect every other terminal from the session
     ps                show what is running in the session
     env [NAME...]     show your environment (the client's, not the shell's)
@@ -178,6 +179,20 @@ output, and whatever any of them types goes to the shell.  The terminal that
 typed most recently (or resized its window most recently) is the primary one.
 The session's window size follows the primary terminal, so a small window and
 a large one will fight over full-screen programs.  `^P : excl` is the cure.
+
+`^P : list` shows the attached terminals, one to a line, with a `*` against
+the one you are typing in:
+
+    /dev/ttys003 (10.0.0.9) *
+    /dev/ttys007 (local)
+
+The address is where that terminal's ssh login came from.  Each pty reports
+it when it attaches: the first field of its `SSH_CONNECTION`, or of
+`SSH_CLIENT` if `SSH_CONNECTION` is not set.  `(local)` is a terminal with
+neither, which is one on this machine.  A terminal whose pty is too old to
+report it is listed with no parentheses.  The address is shown here and
+nowhere else; a program that wants it has to ask for the variable (see Other
+variables from the terminal).
 
 When a program asks the terminal a question, every attached terminal answers.
 pty passes on the answers from the primary terminal only, or from the first
