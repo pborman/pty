@@ -38,7 +38,7 @@ import (
 // protocolVersion must be bumped whenever a message kind is added or the
 // meaning of one changes, and a constant naming the first version with the
 // change added below it, for code that needs to know whether the peer has it.
-const protocolVersion = 3
+const protocolVersion = 4
 
 // The first protocol version with each feature.  Supports(versionX) is true
 // if the peer has feature X.
@@ -54,6 +54,9 @@ const (
 
 	// versionOrigin: the server handles originMessage (see origin.go).
 	versionOrigin = 3
+
+	// versionBuild: the server handles buildMessage (see build.go).
+	versionBuild = 4
 )
 
 // versionPayload is the payload of our versionMessage.

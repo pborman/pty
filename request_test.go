@@ -394,6 +394,51 @@ func TestShellRequestName(t *testing.T) {
 	rs.expect("\033]7717;pty;server;name;ok;" + base64.StdEncoding.EncodeToString([]byte(rs.session.Name)) + "\033\\")
 }
 
+// TestShellRequestClientVersion asks which build the primary client is.  The
+// answer is the one that client sent, not the server's own and not another
+// client's, and a client from before buildMessage has none.
+func TestShellRequestClientVersion(t *testing.T) {
+	rs := newRequestShell(t)
+	const req = "\033]7717;pty;client;version\007\033[c"
+	reply := func(status, payload string) string {
+		return "\033]7717;pty;client;version;" + status + ";" + base64.StdEncoding.EncodeToString([]byte(payload)) + "\007"
+	}
+	rs.write(req)
+	rs.expect(reply(statusNoClient, ""))
+
+	old := attachEnvClient(t, rs.Shell, "old", versionBuild-1)
+	one := attachEnvClient(t, rs.Shell, "one", protocolVersion)
+	one.w.Send(buildMessage, []byte("the build of one\n"))
+	one.sync()
+	two := attachEnvClient(t, rs.Shell, "two", protocolVersion)
+	two.w.Send(buildMessage, []byte("the build of two\n"))
+	two.sync()
+	rs.write(req)
+	rs.expect(reply(statusNoPrimary, ""))
+
+	rs.Take(rs.client("one"), false)
+	rs.write(req)
+	rs.expect(reply(statusOK, "the build of one\n"))
+	rs.Take(rs.client("two"), false)
+	rs.write(req)
+	rs.expect(reply(statusOK, "the build of two\n"))
+	rs.Take(rs.client("old"), false)
+	rs.write(req)
+	rs.expect(reply(statusNoAnswer, ""))
+	old.sync()
+
+	// The code a real client runs sends this process's build.
+	server, client := net.Pipe()
+	defer client.Close()
+	go rs.attach(server)
+	tc := startTestClient(t, client, rs.session)
+	tc.sync(t)
+	rs.Take(rs.client("test-tty"), false)
+	rs.write(req)
+	rs.expect(reply(statusOK, thisBuild))
+	rs.exit()
+}
+
 // TestShellRequestClientCount asks how many clients are attached as they come
 // and go.  A client need not be primary to be counted.
 func TestShellRequestClientCount(t *testing.T) {

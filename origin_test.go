@@ -198,22 +198,24 @@ func versionServer(c net.Conn, got, refused *kindRecorder, version int, known me
 	close(replies)
 }
 
-// A client tells its origin to a server that knows originMessage, and to no
-// other.  (TestClientOldServer covers a server with no version at all.)
-func TestClientOriginServerVersion(t *testing.T) {
+// A client sends its origin and its build to a server that knows the kind,
+// and to no other.  (TestClientOldServer covers a server with no version at
+// all.)
+func TestClientAttachMessagesServerVersion(t *testing.T) {
 	setOriginEnv(t, "10.0.0.9 5555 10.0.0.1 22", "")
 	for _, tt := range []struct {
-		version int
-		known   messageKind
-		sent    bool
+		version       int
+		known         messageKind
+		origin, build bool
 	}{
-		{versionOrigin - 1, envMessage, false},
-		{versionOrigin, originMessage, true},
-		{versionOrigin + 1, originMessage + 1, true},
+		{versionOrigin - 1, envMessage, false, false},
+		{versionOrigin, originMessage, true, false},
+		{versionBuild, buildMessage, true, true},
+		{versionBuild + 1, buildMessage + 1, true, true},
 	} {
 		func() {
 			defer withTempHome(t)()
-			sess := MakeSession("originversion", "")
+			sess := MakeSession("attachversion", "")
 			defer sess.Remove()
 			server, client := net.Pipe()
 			defer client.Close()
@@ -222,14 +224,13 @@ func TestClientOriginServerVersion(t *testing.T) {
 
 			tc := startTestClient(t, client, sess)
 			tc.sync(t)
-			sent := false
+			sent := map[messageKind]bool{}
 			for _, k := range got.list() {
-				if k == originMessage {
-					sent = true
-				}
+				sent[k] = true
 			}
-			if sent != tt.sent {
-				t.Errorf("server at version %d: originMessage sent is %v, want %v", tt.version, sent, tt.sent)
+			if sent[originMessage] != tt.origin || sent[buildMessage] != tt.build {
+				t.Errorf("server at version %d: originMessage sent is %v, buildMessage %v; want %v, %v",
+					tt.version, sent[originMessage], sent[buildMessage], tt.origin, tt.build)
 			}
 			if r := refused.list(); len(r) != 0 {
 				t.Errorf("server at version %d was sent %v, which it does not know", tt.version, r)

@@ -82,3 +82,26 @@ func TestFormatBuild(t *testing.T) {
 		t.Errorf("buildVersion: got\n%s", got)
 	}
 }
+
+func TestClientBuild(t *testing.T) {
+	c := NewClient(&closeBuffer{})
+	defer stopClient(c)
+	if got := c.Build(); got != "" {
+		t.Errorf("a new client has the build %q", got)
+	}
+	c.SetBuild(nil)
+	c.SetBuild([]byte(strings.Repeat("x", buildLimit+1)))
+	if got := c.Build(); got != "" {
+		t.Errorf("a bad build was kept as %q", got)
+	}
+	c.SetBuild([]byte("pty v1\n  commit    abc\n"))
+	c.SetBuild([]byte(strings.Repeat("x", buildLimit+1)))
+	if got := c.Build(); got != "pty v1\n  commit    abc\n" {
+		t.Errorf("build is %q", got)
+	}
+	long := strings.Repeat("x", buildLimit)
+	c.SetBuild([]byte(long))
+	if got := c.Build(); got != long {
+		t.Errorf("a build of %d bytes was not kept", buildLimit)
+	}
+}

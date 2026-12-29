@@ -114,8 +114,10 @@ Exit status:
 To tell whether you are under pty:
   if pty --ask -q server ayt; then ...
 
-To see which build the session's server is (pty --version is for this pty):
+To see which build the session's server is, and which the pty attached to
+the terminal you are typing in (pty --version is for the pty you run):
   pty --ask server version
+  pty --ask client version
 
 To get the session's name, or how many terminals are attached to it:
   pty --ask server name

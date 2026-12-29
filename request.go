@@ -150,6 +150,16 @@ var requestHandlers = map[string]map[string]requestHandler{
 		},
 	},
 	clientSubject: {
+		// Which build is the primary client?  It said when it
+		// attached, unless it is too old to (see build.go).
+		"version": func(s *Shell, _ string) requestAnswer {
+			build := s.primary.Build()
+			if build == "" {
+				return requestAnswer{status: statusNoAnswer}
+			}
+			return answerOK([]byte(build))
+		},
+
 		// What is the primary client's environment variable arg?
 		// See env.go.
 		"env": envRequest,

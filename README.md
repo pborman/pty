@@ -250,9 +250,18 @@ the number in decimal, `0` when there are none.  It counts the terminals that
 `^P : list` shows, whether or not one of them is primary.
 
 The subject `client` is for questions about the primary terminal, the one
-you last typed in.  It has one question, `env`, which asks for an environment
-variable of the pty running in that terminal.  The argument is the variable's
-name:
+you last typed in.  It has two questions.
+
+`version` asks which build the pty attached to that terminal is.  The answer
+is what `pty --version` prints for it, which each pty tells the server when
+it attaches.  It is not the answer `pty --version` gives in the session's
+shell: that is for whichever `pty` the shell finds, and the one attached to
+the terminal may be another binary, started days ago.  A pty too old to tell
+the server is answered for with `noanswer`.  Like the server's, the answer
+includes the path of the binary.
+
+`env` asks for an environment variable of the pty running in that terminal.
+The argument is the variable's name:
 
     ESC ] 7717 ; pty ; client ; env ; DISPLAY BEL ESC [ c
     ESC ] 7717 ; pty ; client ; env ; ok ; OjA= BEL
@@ -586,6 +595,9 @@ line when it connects; it is harmless.
   session's server.  A server too old to know the question answers
   `unknown`, and one from before `--ask` existed does not answer at all, so
   you are told there is no pty.
+* `pty --ask client version` prints the same for the pty attached to the
+  terminal you are typing in.  It says `noanswer` if that pty is too old to
+  have told the server, and `unknown` if the server is too old to be asked.
 * `-v` turns on verbose logging.
 * `--debug` keeps the server in the foreground instead of putting it in the
   background, and `--debug_server` turns on the server's own debug output.

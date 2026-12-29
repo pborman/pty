@@ -97,6 +97,7 @@ const (
 	askEnvMessage    = messageKind(21) // the server asks for a variable; see env.go
 	envMessage       = messageKind(22) // the client's answer to askEnvMessage
 	originMessage    = messageKind(23) // where the client is connected from; see origin.go
+	buildMessage     = messageKind(24) // which build of pty the client is; see build.go
 )
 
 var messageNames = map[messageKind]string{
@@ -124,6 +125,7 @@ var messageNames = map[messageKind]string{
 	askEnvMessage:    "askEnvMessage",
 	envMessage:       "envMessage",
 	originMessage:    "originMessage",
+	buildMessage:     "buildMessage",
 }
 
 func (m messageKind) String() string {

@@ -213,6 +213,8 @@ func (s *Shell) attach(c net.Conn) {
 				s.envAnswered(client, msg)
 			case originMessage:
 				client.SetOrigin(msg)
+			case buildMessage:
+				client.SetBuild(msg)
 			case escapeMessage:
 				// Only the copy is made with s.mu held: a
 				// client that is not reading would block the

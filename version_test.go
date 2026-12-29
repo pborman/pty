@@ -56,16 +56,17 @@ func TestMessageKindValues(t *testing.T) {
 		{askEnvMessage, 21},
 		{envMessage, 22},
 		{originMessage, 23},
+		{buildMessage, 24},
 	} {
 		if int(tt.kind) != tt.want {
 			t.Errorf("%v = %d, want %d", tt.kind, int(tt.kind), tt.want)
 		}
 	}
 	// Every kind has a name, and no two kinds share a value.
-	if len(messageNames) != 24 {
-		t.Errorf("messageNames has %d kinds, want 24", len(messageNames))
+	if len(messageNames) != 25 {
+		t.Errorf("messageNames has %d kinds, want 25", len(messageNames))
 	}
-	for k := messageKind(0); k <= originMessage; k++ {
+	for k := messageKind(0); k <= buildMessage; k++ {
 		if _, ok := messageNames[k]; !ok {
 			t.Errorf("kind %d has no name", k)
 		}
@@ -230,7 +231,7 @@ func TestClientOldServer(t *testing.T) {
 	tc.sync(t)
 
 	for _, k := range got.list() {
-		if k == versionMessage || k == clearMessage || k == originMessage {
+		if k == versionMessage || k == clearMessage || k == originMessage || k == buildMessage {
 			t.Errorf("old server was sent %v", k)
 		}
 	}

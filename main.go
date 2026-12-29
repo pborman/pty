@@ -499,6 +499,7 @@ func clientCommand(w *MessengerWriter, kind messageKind, data []byte, ready chan
 		if server.set(v) {
 			w.Send(versionMessage, versionPayload())
 			sendOrigin(w, server)
+			sendBuild(w, server)
 		}
 	case pingMessage:
 		w.Send(ackMessage, data)
