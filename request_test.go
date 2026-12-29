@@ -18,7 +18,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"math/rand"
+	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -381,6 +383,66 @@ func TestShellRequestClients(t *testing.T) {
 	if got := rs.record(); got != "ab" {
 		t.Errorf("recorded %q, want \"ab\"", got)
 	}
+}
+
+func TestShellRequestName(t *testing.T) {
+	rs := newRequestShell(t)
+	if rs.session.Name == "" {
+		t.Fatal("the test's session has no name")
+	}
+	rs.write("\033]7717;pty;server;name\033\\\033[c")
+	rs.expect("\033]7717;pty;server;name;ok;" + base64.StdEncoding.EncodeToString([]byte(rs.session.Name)) + "\033\\")
+}
+
+// TestShellRequestClientCount asks how many clients are attached as they come
+// and go.  A client need not be primary to be counted.
+func TestShellRequestClientCount(t *testing.T) {
+	rs := newRequestShell(t)
+	const req = "\033]7717;pty;server;clients\007\033[c"
+	expect := func(n string) {
+		t.Helper()
+		rs.write(req)
+		rs.expect("\033]7717;pty;server;clients;ok;" + base64.StdEncoding.EncodeToString([]byte(n)) + "\007")
+	}
+	expect("0")
+	var clients []*Client
+	for _, want := range []string{"1", "2", "3"} {
+		c := NewClient(&closeBuffer{})
+		clients = append(clients, c)
+		rs.Attach(c)
+		expect(want)
+	}
+	rs.Take(clients[1], false)
+	expect("3")
+	for i, want := range []string{"2", "1", "0"} {
+		rs.Detach(clients[i])
+		stopClient(clients[i])
+		expect(want)
+	}
+
+	// A connection that only asks the server something, as pty --list
+	// does, is not an attached client.
+	pc := attachPipeClient(t, rs.Shell, "attached")
+	expect("1")
+	server, client := net.Pipe()
+	defer client.Close()
+	go rs.attach(server)
+	w := NewMessengerWriter(client)
+	acks := make(chan struct{}, 1)
+	go io.Copy(io.Discard, NewMessengerReader(client, func(kind messageKind, _ []byte) {
+		if kind == ackMessage {
+			acks <- struct{}{}
+		}
+	}))
+	w.Send(askCountMessage, nil)
+	w.Send(pingMessage, []byte("sync"))
+	select {
+	case <-acks:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ack from the server")
+	}
+	pc.sync(t)
+	expect("1")
 }
 
 // TestShellRequestEcho feeds replies back through the output, as a tty that

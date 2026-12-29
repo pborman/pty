@@ -213,7 +213,7 @@ itself, which may be empty.  STATUS is one of:
     denied       the terminal's pty does not give that out
     noanswer     the terminal's pty is too old to be asked, or did not answer
 
-The subject `server` has two questions.  `ayt` ("are you there") is answered
+The subject `server` has four questions.  `ayt` ("are you there") is answered
 `ok` and nothing more:
 
     ESC ] 7717 ; pty ; server ; ayt BEL ESC [ c       the question
@@ -225,6 +225,14 @@ session was created and may be much older than the `pty` you have now.  It
 includes the path of the server's binary, so it tells that to anything that
 can write to your terminal, a machine you ssh to from the session included;
 `disable` it in `config.yaml` if you would rather it did not.
+
+`name` asks what the session is called.  The session's shell already has
+that in `_PTY_NAME`; this is for a program that does not, such as one on a
+machine you ssh to from the session.
+
+`clients` asks how many terminals are attached to the session.  The answer is
+the number in decimal, `0` when there are none.  It counts the terminals that
+`^P : list` shows, whether or not one of them is primary.
 
 The subject `client` is for questions about the primary terminal, the one
 you last typed in.  It has one question, `env`, which asks for an environment

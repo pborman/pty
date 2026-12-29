@@ -117,6 +117,10 @@ To tell whether you are under pty:
 To see which build the session's server is (pty --version is for this pty):
   pty --ask server version
 
+To get the session's name, or how many terminals are attached to it:
+  pty --ask server name
+  pty --ask server clients
+
 To get an environment variable of the terminal you are typing in, if its pty
 gives that one out (see requests: env: in the README):
   DISPLAY=$(pty --ask client env DISPLAY)

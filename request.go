@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/pborman/pty/log"
@@ -133,6 +134,20 @@ var requestHandlers = map[string]map[string]requestHandler{
 		// Which build is the server?  The answer is what pty
 		// --version prints (see build.go), for this process.
 		"version": func(*Shell, string) requestAnswer { return answerOK([]byte(thisBuild)) },
+
+		// What is the session called?  The shell has the name in
+		// _PTY_NAME, but a program on a machine reached by ssh from
+		// the session does not.
+		"name": func(s *Shell, _ string) requestAnswer {
+			return answerOK([]byte(s.session.Name))
+		},
+
+		// How many clients are attached?  The answer is the number
+		// in decimal: those that noclient is about and that the
+		// list command shows, primary or not.
+		"clients": func(s *Shell, _ string) requestAnswer {
+			return answerOK([]byte(strconv.Itoa(len(s.clients))))
+		},
 	},
 	clientSubject: {
 		// What is the primary client's environment variable arg?

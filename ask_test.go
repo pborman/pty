@@ -185,6 +185,8 @@ func TestAskShell(t *testing.T) {
 		{"server", "ayt", "", askOK, "ok"},
 		{"server", "ayt", "an argument", askOK, "ok"},
 		{"server", "version", "", askOK, "ok"},
+		{"server", "clients", "", askOK, "ok"},
+		{"server", "name", "", askOK, "ok"},
 		{"server", "nope", "", askRefused, "unknown"},
 		{"client", "where", "", askRefused, "disabled"},
 	} {
@@ -193,8 +195,13 @@ func TestAskShell(t *testing.T) {
 		rs := newRequestShell(t)
 		a := askStream(rs.program, tt.subject, tt.name, tt.arg, 5*time.Second)
 		payload := ""
-		if tt.name == "version" {
+		switch tt.name {
+		case "version":
 			payload = thisBuild
+		case "clients":
+			payload = "0"
+		case "name":
+			payload = rs.session.Name
 		}
 		if a.result != tt.result || a.status != tt.status || string(a.payload) != payload || a.err != nil {
 			t.Errorf("%s;%s: got %+v, want result %d and status %q", tt.subject, tt.name, a, tt.result, tt.status)
