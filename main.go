@@ -81,7 +81,7 @@ func main() {
 	// These need none of what follows, and unlike the rest of pty they
 	// are run in a session's shell (see hasOption).
 	if _, ok := hasOption(os.Args[1:], "--version"); ok {
-		fmt.Print(buildVersion())
+		fmt.Print(thisBuild)
 		return
 	}
 	if args, ok := hasOption(os.Args[1:], "--ask"); ok {

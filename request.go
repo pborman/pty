@@ -104,6 +104,10 @@ var requestHandlers = map[string]map[string]requestHandler{
 	"server": {
 		// Are you there?
 		"ayt": func(*Shell, string) []byte { return nil },
+
+		// Which build is the server?  The answer is what pty
+		// --version prints (see build.go), for this process.
+		"version": func(*Shell, string) []byte { return []byte(thisBuild) },
 	},
 	clientSubject: {},
 }

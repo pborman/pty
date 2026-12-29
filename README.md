@@ -209,11 +209,18 @@ itself, which may be empty.  STATUS is one of:
     noprimary    it is about the terminal, and none of them is primary yet
     disabled     that question is turned off in config.yaml
 
-The one question so far is `ayt` ("are you there") of the subject `server`.
-The answer is `ok` and nothing more:
+The subject `server` has two questions.  `ayt` ("are you there") is answered
+`ok` and nothing more:
 
     ESC ] 7717 ; pty ; server ; ayt BEL ESC [ c       the question
     ESC ] 7717 ; pty ; server ; ayt ; ok ; BEL        the reply
+
+`version` asks which build of pty the session's server is.  The answer is
+what `pty --version` prints, but for the server, which was started when the
+session was created and may be much older than the `pty` you have now.  It
+includes the path of the server's binary, so it tells that to anything that
+can write to your terminal, a machine you ssh to from the session included;
+`disable` it in `config.yaml` if you would rather it did not.
 
 The subject `client` is for questions about the primary terminal.  It has
 none yet, so all of them are `unknown`.
@@ -436,6 +443,10 @@ line when it connects; it is harmless.
   date of the binary's file, and the protocol version.  It describes the
   `pty` you ran, not the server of a session, which may be weeks older.
   It works in a session's shell too.
+* `pty --ask server version`, run in a session, prints the same for that
+  session's server.  A server too old to know the question answers
+  `unknown`, and one from before `--ask` existed does not answer at all, so
+  you are told there is no pty.
 * `-v` turns on verbose logging.
 * `--debug` keeps the server in the foreground instead of putting it in the
   background, and `--debug_server` turns on the server's own debug output.

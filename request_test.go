@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"math/rand"
 	"os"
@@ -322,6 +323,21 @@ func TestShellRequestNoClient(t *testing.T) {
 	if got := rs.record(); got != "abc" {
 		t.Errorf("recorded %q, want \"abc\"", got)
 	}
+}
+
+// TestShellRequestVersion checks that server;version is answered with this
+// process's build, as it was when the process started.
+func TestShellRequestVersion(t *testing.T) {
+	if !strings.HasPrefix(thisBuild, "pty ") || !strings.Contains(thisBuild, "\n  protocol  ") {
+		t.Fatalf("thisBuild is %q", thisBuild)
+	}
+	rs := newRequestShell(t)
+	rs.write("\033]7717;pty;server;version\007\033[c")
+	rs.expect("\033]7717;pty;server;version;ok;" + base64.StdEncoding.EncodeToString([]byte(thisBuild)) + "\007")
+
+	// An argument changes nothing.
+	rs.write("\033]7717;pty;server;version;full\033\\\033[c")
+	rs.expect("\033]7717;pty;server;version;ok;" + base64.StdEncoding.EncodeToString([]byte(thisBuild)) + "\033\\")
 }
 
 func TestShellRequestClients(t *testing.T) {

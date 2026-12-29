@@ -111,6 +111,9 @@ Exit status:
 
 To tell whether you are under pty:
   if pty --ask -q server ayt; then ...
+
+To see which build the session's server is (pty --version is for this pty):
+  pty --ask server version
 `
 
 // newAskOptions returns the options for --ask with their defaults, a

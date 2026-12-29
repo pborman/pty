@@ -26,14 +26,22 @@ import (
 // pty --version says which build of pty this is.  A session's server runs
 // for weeks and the client is whatever is installed today, so "which pty is
 // this" is a real question.  The answer is for the binary that is run, which
-// is the client; it says nothing of the server of any session.
+// is the client.  A session's server gives its own in answer to the request
+// server;version (see request.go), as "pty --ask server version" shows.
 //
 // Nothing has to be done at build time: the go command records the commit a
 // binary was built from, and whether the source had changes that were not
 // committed.  Those builds cannot be told apart by their commit, so the date
 // of the binary's file is given too.
 
-// buildVersion returns the text pty --version prints.
+// thisBuild describes the build of pty that this process is running.  It is
+// worked out when the process starts and not when it is asked for: a server
+// is asked weeks later, and by then the file it was started from may have
+// been replaced by a newer build, whose date would be the wrong one.
+var thisBuild = buildVersion()
+
+// buildVersion returns the description of this build as of now: what pty
+// --version prints.
 func buildVersion() string {
 	info, _ := debug.ReadBuildInfo()
 	exe, err := os.Executable()
