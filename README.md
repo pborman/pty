@@ -207,6 +207,7 @@ itself, which may be empty.  STATUS is one of:
     bad          the question is malformed; SUBJECT and NAME are empty
     noclient     it is about the terminal, and none is attached
     noprimary    it is about the terminal, and none of them is primary yet
+    disabled     that question is turned off in config.yaml
 
 The one question so far is `ayt` ("are you there") of the subject `server`.
 The answer is `ok` and nothing more:
@@ -244,6 +245,9 @@ pty answers even when no terminal is attached.  It drops a question longer
 than 4096 bytes without replying, and it drops replies once 64 are waiting
 for a program that is not reading its input.
 
+Questions can be turned off, one at a time or all together, with `requests`
+in `config.yaml` (see Configuration).
+
 ## ssh-agent and other sockets
 
 When you come back to a session from a new ssh login, the shell still has the
@@ -268,7 +272,8 @@ The other way is `^P : ssh` at a shell prompt, which types the current
 ## Configuration
 
 pty reads `~/.pty/config.yaml` when it starts.  Besides `forward` above, it
-can have a `shells` list, a `sequences` list and a `close_timeout`.
+can have a `shells` list, a `sequences` list, a `close_timeout` and a
+`requests` entry.
 
 `shells` lists the shells a new session may run, in the order you prefer
 them:
@@ -296,6 +301,30 @@ by then (it is stopped with `^S`, or the link to it is dead or very slow) is
 disconnected anyway and loses the rest.  Raise it if you attach over slow
 links and lose the end of the output when you are detached.  Like `shells`,
 it is read when the session is created.
+
+`requests` turns off the questions a program can ask pty (see Asking pty from
+a program):
+
+    requests:
+      enabled: false
+      disable:
+        - client
+        - server;ayt
+
+Each entry of `disable` is `SUBJECT;NAME`, which turns off that one question,
+or `SUBJECT` alone, which turns off every question with that subject,
+including any that a later pty adds.  A question that is turned off is still
+taken out of the output and still gets a reply, with the status `disabled`,
+so the program asking knows pty is there and does not wait.  An entry may
+name a question this pty does not have.
+
+`enabled: false` turns the whole thing off, and `disable` then has no effect.
+pty no longer looks for questions in the output at all.  One that is asked
+goes on to the terminal like anything else and gets no reply from pty, so to
+the program there is no pty, or if this session is inside another pty's, that
+one answers.  Leaving `enabled` out is the same as `true`.
+
+`requests` is also read when the session is created.
 
 Each entry in `sequences` names more sequences to keep out of the record,
 and optionally the answer the terminal gives to each, which is then passed on

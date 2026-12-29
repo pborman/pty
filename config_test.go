@@ -117,3 +117,66 @@ func TestReadConfigCloseTimeout(t *testing.T) {
 		t.Errorf("a bad close_timeout changed the timeout to %v", got)
 	}
 }
+
+// TestReadConfigRequests checks the requests entry: that leaving it out
+// leaves requests on, what enabled and disable give, and that a malformed
+// disable entry is an error that changes nothing.
+func TestReadConfigRequests(t *testing.T) {
+	defer withTempHome(t)()
+	old := config
+	defer func() { config = old }()
+	oldRules := requestRules
+	defer func() { requestRules = oldRules }()
+
+	dir := filepath.Join(user.HomeDir, rcdir)
+	os.MkdirAll(dir, 0700)
+	read := func(text string) error {
+		config.Requests = RequestsConfig{}
+		if err := ioutil.WriteFile(filepath.Join(dir, "config.yaml"), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return ReadConfig()
+	}
+	check := func(text string, off bool, disabled ...string) {
+		t.Helper()
+		if err := read(text); err != nil {
+			t.Errorf("%q: %v", text, err)
+			return
+		}
+		if requestRules.off != off {
+			t.Errorf("%q: off is %v, want %v", text, requestRules.off, off)
+		}
+		if len(requestRules.disabled) != len(disabled) {
+			t.Errorf("%q: disabled is %v, want %q", text, requestRules.disabled, disabled)
+		}
+		for _, d := range disabled {
+			if !requestRules.disabled[d] {
+				t.Errorf("%q: %q is not disabled", text, d)
+			}
+		}
+	}
+
+	check("forward:\n  - FOO\n", false)
+	check("requests:\n  enabled: true\n", false)
+	check("requests:\n  enabled: false\n", true)
+	check("requests:\n  disable:\n    - client\n    - server;ayt\n", false, "client", "server;ayt")
+	// A request this pty has never heard of may be disabled.
+	check("requests:\n  enabled: false\n  disable:\n    - later;thing\n", true, "later;thing")
+
+	for _, bad := range []string{
+		"requests:\n  disable:\n    - Server;ayt\n",
+		"requests:\n  disable:\n    - server;ayt;arg\n",
+		"requests:\n  disable:\n    - ;ayt\n",
+		"requests:\n  disable:\n    - server;\n",
+		"requests:\n  disable:\n    - ''\n",
+		"requests:\n  disable: client\n",
+		"requests:\n  enabled: sometimes\n",
+	} {
+		if err := read(bad); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+	if !requestRules.off || !requestRules.disabled["later;thing"] || len(requestRules.disabled) != 1 {
+		t.Errorf("a bad requests entry changed the policy to %+v", requestRules)
+	}
+}

@@ -482,3 +482,70 @@ func TestShellRequestCtrlC(t *testing.T) {
 		t.Errorf("recorded %q, want \"ab\"", got)
 	}
 }
+
+// withRequestRules makes shells created during the test take policy p.
+func withRequestRules(t *testing.T, p requestPolicy) {
+	t.Helper()
+	old := requestRules
+	requestRules = p
+	t.Cleanup(func() { requestRules = old })
+}
+
+// TestShellRequestDisabled checks that a disabled request, and every request
+// of a disabled subject, is removed and answered with the status disabled,
+// whether or not it is one pty knows, and that the others are not affected.
+func TestShellRequestDisabled(t *testing.T) {
+	withRequestRules(t, requestPolicy{disabled: map[string]bool{
+		"server;ayt":  true,
+		"client":      true,
+		"later;thing": true,
+	}})
+	requestHandlers["server"]["test"] = func(*Shell, string) []byte { return []byte("hi") }
+	t.Cleanup(func() { delete(requestHandlers["server"], "test") })
+	rs := newRequestShell(t)
+
+	rs.write("a" + aytBEL + "\033[cb" +
+		aytST + "\033[c" +
+		"\033]7717;pty;client;nope\007\033[c" +
+		"\033]7717;pty;later;thing;arg\007\033[c" +
+		"\033]7717;pty;later;other\007\033[c" +
+		"\033]7717;pty;server;test\007\033[c" +
+		"\033]7717;pty;Server;ayt\007\033[c" +
+		aytBEL + "c")
+	rs.expect("\033]7717;pty;server;ayt;disabled;\007" +
+		"\033]7717;pty;server;ayt;disabled;\033\\" +
+		"\033]7717;pty;client;nope;disabled;\007" +
+		"\033]7717;pty;later;thing;disabled;\007" +
+		"\033]7717;pty;later;other;unknown;\007" +
+		"\033]7717;pty;server;test;ok;aGk=\007" +
+		badReply)
+
+	rs.exit()
+	if got := rs.record(); got != "abc" {
+		t.Errorf("recorded %q, want \"abc\"", got)
+	}
+}
+
+// TestShellRequestOff checks that with requests off the shell's output is not
+// touched: a request goes to the clients as it was written, and is not
+// answered.
+func TestShellRequestOff(t *testing.T) {
+	withRequestRules(t, requestPolicy{off: true, disabled: map[string]bool{"server;ayt": true}})
+	rs := newRequestShell(t)
+	buf := &closeBuffer{}
+	rs.Attach(NewClient(buf))
+
+	const out = "a" + aytBEL + "\033[cb" + aytST + "c\033]7717;pty"
+	rs.write(out)
+
+	rs.program.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	var in [64]byte
+	if n, err := rs.program.Read(in[:]); n != 0 || !os.IsTimeout(err) {
+		t.Errorf("program read %q (%v), want nothing", in[:n], err)
+	}
+
+	rs.exit()
+	if got := waitClosed(t, []*closeBuffer{buf})[0]; got != cls+out {
+		t.Errorf("client got %q, want %q", got, cls+out)
+	}
+}

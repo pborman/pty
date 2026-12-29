@@ -186,7 +186,8 @@ type Shell struct {
 	eb         *EscapeBuffer
 	primary    *Client                // the client that most recently took the session
 	waits      map[string]*answerWait // answers expected, by key (see answer.go)
-	requests   requestFilter          // takes requests to pty out of the output (see request.go)
+	policy     requestPolicy          // which requests to pty are answered (see request.go)
+	requests   requestFilter          // takes requests to pty out of the output
 	replies    chan []byte            // replies to requests, for runReplies to write
 	dropping   bool                   // the last reply was dropped as replies was full
 	exiting    bool
@@ -207,6 +208,7 @@ func NewShell(session *Session) *Shell {
 		Args:    []string{"-" + path.Base(LoginShell)},
 		Env:     os.Environ(),
 		eb:      NewEscapeBuffer(0),
+		policy:  requestRules,
 		replies: make(chan []byte, replyQueueLimit),
 		session: session,
 	}
@@ -432,7 +434,11 @@ func (s *Shell) runout() {
 			defer func() { unlock() }()
 
 			if r > 0 {
-				s.output(s.requests.Filter(buf[:r], s.answerRequest))
+				out := buf[:r]
+				if !s.policy.off {
+					out = s.requests.Filter(out, s.answerRequest)
+				}
+				s.output(out)
 			}
 			if err != nil {
 				s.output(s.requests.Flush())

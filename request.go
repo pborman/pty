@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"strings"
 
 	"github.com/pborman/pty/log"
@@ -55,6 +56,13 @@ import (
 //
 // Only an OSC that is terminated is a request.  One that is aborted (see
 // oscTerms) is passed on as it came.
+//
+// The requests entry of config.yaml (see RequestsConfig) can turn requests
+// off.  A request that is disabled is still removed and answered, with the
+// status disabled.  With requests off altogether the server does none of
+// this: output is not looked at for requests, and they pass to the clients
+// and the record like any other output, as they do through a server from
+// before requests existed.
 const (
 	requestIntro = "\033]7717;pty"
 	requestDA    = "\033[c"
@@ -79,6 +87,7 @@ const (
 	statusBad       = "bad"       // the request does not fit the grammar
 	statusNoClient  = "noclient"  // about the client, but none is attached
 	statusNoPrimary = "noprimary" // about the client, but none is primary
+	statusDisabled  = "disabled"  // turned off in config.yaml
 )
 
 // clientSubject is the subject of requests about the primary client.  Its
@@ -97,6 +106,50 @@ var requestHandlers = map[string]map[string]requestHandler{
 		"ayt": func(*Shell, string) []byte { return nil },
 	},
 	clientSubject: {},
+}
+
+// A RequestsConfig is the requests entry of config.yaml:
+//
+//	requests:
+//	  enabled: false
+//	  disable:
+//	    - client
+//	    - server;ayt
+//
+// Enabled false turns requests off altogether; leaving it out is the same as
+// true.  Each entry of Disable is SUBJECT;NAME, for one request, or SUBJECT,
+// for every request with that subject, including any added later.
+type RequestsConfig struct {
+	Enabled *bool    `yaml:"enabled"`
+	Disable []string `yaml:"disable"`
+}
+
+// A requestPolicy is a compiled RequestsConfig.
+type requestPolicy struct {
+	off      bool            // requests are not looked for at all
+	disabled map[string]bool // by "SUBJECT" and by "SUBJECT;NAME"
+}
+
+// requestRules is the policy in config.yaml.  It is set when the
+// configuration is read, and each Shell takes a copy when it is made.
+var requestRules requestPolicy
+
+// compileRequests returns the policy c describes.  An entry of Disable need
+// not name a request this pty knows: config.yaml is read by every pty,
+// whatever its age.
+func compileRequests(c RequestsConfig) (requestPolicy, error) {
+	p := requestPolicy{off: c.Enabled != nil && !*c.Enabled}
+	for _, d := range c.Disable {
+		subject, name, both := strings.Cut(d, ";")
+		if !isRequestToken(subject) || both && !isRequestToken(name) {
+			return requestPolicy{}, fmt.Errorf("requests: disable: %q is not SUBJECT or SUBJECT;NAME", d)
+		}
+		if p.disabled == nil {
+			p.disabled = map[string]bool{}
+		}
+		p.disabled[d] = true
+	}
+	return p, nil
 }
 
 // A ptyRequest is a request that had its DA.
@@ -338,6 +391,11 @@ func (s *Shell) answerRequest(r ptyRequest) {
 func (s *Shell) handleRequest(r ptyRequest) (string, []byte) {
 	if r.subject == "" {
 		return statusBad, nil
+	}
+	// Disabled comes before unknown, so that a disabled request does
+	// not tell whether this pty knows it.
+	if s.policy.disabled[r.subject] || s.policy.disabled[r.subject+";"+r.name] {
+		return statusDisabled, nil
 	}
 	h := requestHandlers[r.subject][r.name]
 	if h == nil {
